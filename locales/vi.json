@@ -306,6 +306,10 @@
     "keepAliveDescription": "Kiểm tra kết nối định kỳ. Máy chủ từ xa bị ngắt luôn tự động kết nối lại với thời gian chờ tăng dần.",
     "keepAliveInterval": "Chu kỳ kiểm tra (ms)",
     "keepAliveIntervalDescription": "Thời gian giữa các lần kiểm tra tính bằng mili-giây (mặc định: 60000ms = 1 phút)",
+    "protocolNegotiation": "Thương lượng giao thức máy chủ nguồn",
+    "protocolNegotiationAuto": "Tự động (phát hiện phiên bản được hỗ trợ)",
+    "protocolNegotiationLegacy": "Chỉ giao thức cũ",
+    "protocolNegotiationDescription": "Chọn Tự động để chuyển yêu cầu phê duyệt từ máy chủ nguồn hiện đại đến máy khách cũ khi bật cách ly theo phiên. Chế độ mặc định dùng giao thức cũ cho các kết nối chuyển tiếp yêu cầu phê duyệt.",
     "perSessionClient": "Cách ly Client theo phiên",
     "perSessionClientDescription": "Tạo một kết nối upstream riêng biệt cho mỗi phiên thay vì dùng chung một kết nối cho tất cả các phiên. Bật cho các máy chủ lưu trạng thái như Playwright. Sẽ làm tăng số lượng kết nối upstream khi có nhiều phiên đồng thời.",
     "remove": "Gỡ bỏ",
@@ -1593,7 +1597,6 @@
     "newPassword": "Mật khẩu mới",
     "confirmPassword": "Xác nhận Mật khẩu",
     "changePassword": "Đổi Mật khẩu",
-    "adminRole": "Quản trị viên (Administrator)",
     "allowStdioInstall": "Cho phép máy chủ stdio",
     "allowStdioInstallHint": "Cho phép người dùng này tạo và quản lý máy chủ stdio cục bộ của riêng họ mà không cấp quyền xem của quản trị viên.",
     "allowStdioInstallAdminNote": "Quản trị viên đã có sẵn quyền tạo và quản lý máy chủ stdio.",
@@ -1627,7 +1630,9 @@
     "statsError": "Lấy số liệu thống kê người dùng thất bại",
     "deleteConfirmation": "Bạn có chắc chắn muốn xóa người dùng '{{username}}'? Hành động này không thể hoàn tác.",
     "confirmDelete": "Xóa Người dùng",
-    "deleteWarning": "Bạn có chắc chắn muốn xóa người dùng '{{username}}'? Hành động này không thể hoàn tác."
+    "deleteWarning": "Bạn có chắc chắn muốn xóa người dùng '{{username}}'? Hành động này không thể hoàn tác.",
+    "roleSelectPlaceholder": "Chọn một vai trò",
+    "roleUnavailable": "Vai trò hiện không khả dụng, nên không có thay đổi vai trò nào được áp dụng."
   },
   "api": {
     "errors": {
