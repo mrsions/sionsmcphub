@@ -33,6 +33,8 @@ import { generateGoogleCloudEmbedding } from './googleCloudEmbeddingService.js';
 // only domain-separates the derivation so identical inputs remain deterministic.
 const TOOLSET_HASH_KEY = 'mcphub:toolset-embedding-cache:v1';
 const OPENAI_DEFAULT_BASE_URL = 'https://api.openai.com/v1';
+// axios has no timeout by default; bound each Azure embedding request.
+const AZURE_EMBEDDING_TIMEOUT_MS = 60_000;
 const queryEmbeddingCache = new QueryEmbeddingCache();
 
 /** Clears cached query embeddings and detaches pending loads from the cache. */
@@ -168,6 +170,7 @@ const generateAzureOpenAIEmbedding = async (
         'api-key': azureConfig.apiKey,
         'Content-Type': 'application/json',
       },
+      timeout: AZURE_EMBEDDING_TIMEOUT_MS,
     },
   );
 
@@ -304,16 +307,24 @@ const isRetryableStatus = (status?: number): boolean => {
 };
 
 /**
+ * Reads a Retry-After header from either a fetch `Headers` object (openai v5+
+ * errors) or a plain header record (axios responses).
+ */
+const readRetryAfterHeader = (headers: any): string | undefined => {
+  if (typeof headers?.get === 'function') {
+    return headers.get('retry-after') ?? undefined;
+  }
+  return headers?.['retry-after'] || headers?.['Retry-After'];
+};
+
+/**
  * Extract Retry-After header value from error response and convert to milliseconds.
  * Handles both seconds (numeric) and HTTP-date formats.
  * Returns undefined if no valid Retry-After header is found.
  */
 const extractRetryAfterMs = (error: any): number | undefined => {
   const retryAfter =
-    error?.response?.headers?.['retry-after'] ||
-    error?.response?.headers?.['Retry-After'] ||
-    error?.headers?.['retry-after'] ||
-    error?.headers?.['Retry-After'];
+    readRetryAfterHeader(error?.response?.headers) || readRetryAfterHeader(error?.headers);
 
   if (!retryAfter) {
     return undefined;
