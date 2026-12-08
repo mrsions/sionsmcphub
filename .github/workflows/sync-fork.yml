@@ -27,19 +27,48 @@ jobs:
           ref: base
           fetch-depth: 0
 
-      - name: Rebase base onto upstream main
+      - name: Sync upstream code without upstream workflows
+        shell: bash
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          base_before=$(git rev-parse HEAD)
           git fetch --no-tags https://github.com/samanhappy/mcphub.git refs/heads/main
-          git rebase --rebase-merges FETCH_HEAD
-          git push --force-with-lease="refs/heads/base:$base_before" origin HEAD:refs/heads/base
+          upstream=$(git rev-parse FETCH_HEAD)
+          base=$(git rev-parse origin/base)
+          previous=$(git show -s --format='%(trailers:key=Upstream-Commit,valueonly)' "$base")
+          if [[ -z "$previous" ]]; then
+            previous=$(git merge-base "$base" "$upstream")
+          fi
+          if ! git merge-base --is-ancestor "$previous" "$upstream" ||
+             ! git diff --quiet "$previous" "$base" -- . ':(top,exclude).github/workflows'; then
+            echo "::error::Upstream history diverged or base has local code changes. Inspect before syncing."
+            exit 1
+          fi
+          (
+            export GIT_INDEX_FILE="$RUNNER_TEMP/sync-base.index"
+            git read-tree "$base"
+            git restore --source="$upstream" --staged -- . ':(top,exclude).github/workflows'
+            tree=$(git write-tree)
+            if [[ "$tree" == "$(git rev-parse "$base^{tree}")" ]]; then
+              echo "No upstream changes outside .github/workflows"
+              exit 0
+            fi
+            snapshot=$(git commit-tree "$tree" -p "$base" -m 'chore(sync): import upstream code' -m "Upstream-Commit: $upstream")
+            git diff --exit-code "$base" "$snapshot" -- .github/workflows
+            git push origin "$snapshot:refs/heads/base"
+          )
 
-      - name: Merge refreshed base into main
+      - name: Integrate filtered base into main
         if: github.event_name == 'schedule' || inputs.merge_main
+        shell: bash
         run: |
-          git fetch --no-tags origin refs/heads/main
-          git switch --detach FETCH_HEAD
-          git merge --ff --no-edit base
+          git fetch --no-tags origin refs/heads/base:refs/remotes/origin/base refs/heads/main:refs/remotes/origin/main
+          base=$(git rev-parse origin/base)
+          main=$(git rev-parse origin/main)
+          if git merge-base --is-ancestor "$base" "$main"; then exit 0; fi
+          git checkout --detach "$main"
+          if ! git merge --no-ff --no-commit "$base"; then git rev-parse --verify MERGE_HEAD >/dev/null; fi
+          git restore --source="$main" --staged --worktree -- .github/workflows
+          git diff --cached --exit-code "$main" -- .github/workflows
+          git commit -m 'chore(sync): merge base into main'
           git push origin HEAD:refs/heads/main
