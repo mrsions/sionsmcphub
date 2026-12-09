@@ -624,7 +624,7 @@ export interface ServerConfig {
   id?: string; // Stable policy identity; runtime routing remains name-based.
   credentialTemplate?: CredentialSlot[]; // Metadata only; every slot requires a personal binding.
   staging?: ServerStagingConfig; // Server-level file staging trust (#1056); adapter required, shared is admin-only.
-  type?: 'stdio' | 'sse' | 'streamable-http' | 'openapi'; // Type of server
+  type?: 'stdio' | 'sse' | 'streamable-http' | 'openapi' | 'graphql'; // Type of server
   description?: string; // Optional server note/description for management UI
   tags?: string[];
   repositoryUrl?: string; // Optional link to the server's source repository (#1495)
@@ -683,6 +683,11 @@ export interface ServerConfig {
     allowInsecureTokenEndpoint?: boolean;
     // Static client configuration (traditional OAuth flow)
     clientId?: string; // OAuth client ID
+    // Set by MCPHub itself when `clientId` is its own Client ID Metadata Document
+    // URL (SEP-991), never by an operator configuring a client. That URL is derived
+    // from the installation Base URL, so it must be re-derived - not presented - as
+    // soon as the hub would publish a different one, or none at all.
+    clientIdIsMetadataDocument?: boolean;
     clientSecret?: string; // OAuth client secret
     redirectUri?: string; // Preferred redirect URI for authorization requests and registration
     scopes?: string[]; // Required OAuth scopes
@@ -760,6 +765,24 @@ export interface ServerConfig {
     passthroughHeaders?: string[]; // Header names to pass through from tool call requests to upstream OpenAPI endpoints
     cookieSession?: boolean; // Capture/replay cookies per legacy session or explicit modern client state
   };
+  // GraphQL specific configuration (#1657). Only predefined query operations
+  // are exposed; mutations and subscriptions are rejected.
+  graphql?: {
+    schema?: string; // Inline GraphQL schema document (SDL)
+    schemaPath?: string; // Schema document path, resolved inside `root`
+    root?: string; // Directory boundary for `schemaPath` and operation paths
+    operations?: GraphQLOperationConfig[]; // Predefined operations exposed as MCP tools
+    security?: OpenAPISecurityConfig; // Security configuration for endpoint calls
+    passthroughHeaders?: string[]; // Header names to pass through from tool call requests to the endpoint
+  };
+}
+
+// One predefined GraphQL operation exposed as a tool (#1657). Exactly one of
+// `document` (inline) or `path` (file inside `graphql.root`) must be set.
+export interface GraphQLOperationConfig {
+  document?: string;
+  path?: string;
+  description?: string; // Tool description override; the operation name stays the tool name
 }
 
 // OpenAPI Security Configuration
@@ -829,6 +852,7 @@ export interface ServerInfo {
   client?: Client; // Client instance for communication (MCP clients)
   transport?: SSEClientTransport | StdioClientTransport | StreamableHTTPClientTransport; // Transport mechanism used
   openApiClient?: any; // OpenAPI client instance for openapi type servers
+  graphqlClient?: any; // GraphQL client instance for graphql type servers (#1657)
   options?: RequestOptions; // Options for requests
   createTime: number; // Timestamp of when the server was created
   enabled?: boolean; // Flag to indicate if the server is enabled
@@ -1184,6 +1208,21 @@ export interface OpenApiToolStats {
   declaredSecurity?: OpenAPIDeclaredSecurity;
 }
 
+/**
+ * Pre-save GraphQL import preview (#1657): what the configured schema and
+ * operations would generate, before anything is persisted.
+ */
+export interface GraphQLToolStats {
+  /** Number of tools the configured operations would generate. */
+  toolCount: number;
+  /** Byte length of the JSON array of generated tool definitions. */
+  definitionsBytes: number;
+  /** cl100k token estimate across all generated tool definitions. */
+  estimatedTokens: number;
+  /** Non-fatal findings, such as custom scalars with no JSON Schema representation. */
+  warnings: string[];
+}
+
 /** One-shot updates to currently discovered tools; patterns are not persisted. */
 export interface BatchToggleToolsRequest {
   enabled: boolean;
@@ -1195,7 +1234,7 @@ export interface BatchToggleToolsResponse {
   enabled: boolean;
 }
 
-export type AuditActorVia = 'jwt' | 'bearer' | 'forward-auth' | 'sso' | 'skip-auth';
+export type AuditActorVia = 'jwt' | 'bearer' | 'forward-auth' | 'sso' | 'skip-auth' | 'password';
 
 export type AuditTargetType =
   | 'server'

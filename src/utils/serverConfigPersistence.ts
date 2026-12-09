@@ -14,7 +14,7 @@ import {
 // same name would be silently shadowed at list time and the staging tool
 // disabled (#1056, R12).
 import { STAGING_TOOL_PREFIX } from '../services/fileStaging/tools.js';
-import { ServerConfig } from '../types/index.js';
+import { ServerConfig, GraphQLOperationConfig } from '../types/index.js';
 import { logger } from './logger.js';
 
 const trimToUndefined = (value?: string): string | undefined => {
@@ -356,6 +356,11 @@ export const normalizeOAuth = (
   const scopes = normalizeOAuthScopes(oauth.scopes);
 
   if (clientId) normalized.clientId = clientId;
+  // clientIdIsMetadataDocument is deliberately absent from this whitelist: it is
+  // runtime state MCPHub writes about its own client, never a declaration, so an
+  // incoming payload may not assert it. A full-config write over an existing
+  // server carries it from the stored side instead - see
+  // applyStoredMetadataDocumentMarker below.
   if (clientSecret) normalized.clientSecret = clientSecret;
   if (scopes !== undefined) normalized.scopes = scopes;
   if (accessToken) normalized.accessToken = accessToken;
@@ -438,6 +443,71 @@ const normalizeOpenApi = (
   return Object.keys(normalized).length > 0 ? normalized : undefined;
 };
 
+const normalizeGraphQl = (
+  graphql?: ServerConfig['graphql'],
+): ServerConfig['graphql'] | undefined => {
+  if (!graphql) {
+    return undefined;
+  }
+
+  const normalized: NonNullable<ServerConfig['graphql']> = {};
+
+  const schema = trimToUndefined(graphql.schema);
+  const schemaPath = trimToUndefined(graphql.schemaPath);
+  const root = trimToUndefined(graphql.root);
+  const passthroughHeaders = normalizeStringArray(graphql.passthroughHeaders);
+
+  if (schema) {
+    normalized.schema = schema;
+  }
+
+  if (schemaPath) {
+    normalized.schemaPath = schemaPath;
+  }
+
+  if (root) {
+    normalized.root = root;
+  }
+
+  if (graphql.security) {
+    normalized.security = graphql.security;
+  }
+
+  if (passthroughHeaders) {
+    normalized.passthroughHeaders = passthroughHeaders;
+  }
+
+  // An entry that names neither a document nor a path is not an operation; it is
+  // dropped here so the client reports "exactly one of" against what was stored
+  // rather than against an empty placeholder.
+  const operations = Array.isArray(graphql.operations)
+    ? graphql.operations
+        .map((operation) => {
+          const entry: GraphQLOperationConfig = {};
+          const document = trimToUndefined(operation?.document);
+          const operationPath = trimToUndefined(operation?.path);
+          const description = trimToUndefined(operation?.description);
+          if (document) {
+            entry.document = document;
+          }
+          if (operationPath) {
+            entry.path = operationPath;
+          }
+          if (description) {
+            entry.description = description;
+          }
+          return entry;
+        })
+        .filter((entry) => Object.keys(entry).length > 0)
+    : undefined;
+
+  if (operations?.length) {
+    normalized.operations = operations;
+  }
+
+  return Object.keys(normalized).length > 0 ? normalized : undefined;
+};
+
 const inferServerType = (config: ServerConfig): NonNullable<ServerConfig['type']> | undefined => {
   if (config.type) {
     return config.type;
@@ -445,6 +515,10 @@ const inferServerType = (config: ServerConfig): NonNullable<ServerConfig['type']
 
   if (config.openapi?.url || config.openapi?.schema) {
     return 'openapi';
+  }
+
+  if (config.graphql?.schema || config.graphql?.schemaPath || config.graphql?.operations?.length) {
+    return 'graphql';
   }
 
   if (config.url) {
@@ -522,6 +596,45 @@ const normalizeToolsConfig = (
   return normalized;
 };
 
+/**
+ * Carry `oauth.clientIdIsMetadataDocument` from the stored server config onto a
+ * full-config write, for as long as it still describes the same client ID.
+ *
+ * The marker says that `oauth.clientId` is the Client ID Metadata Document URL
+ * MCPHub published for itself, which the provider re-derives instead of
+ * presenting once the installation stops serving that document. Operator-facing
+ * payloads do not carry it - the dashboard rebuilds `oauth` from its own
+ * whitelist - and a write replaces the stored `oauth` wholesale, so without this
+ * any edit of the server would leave the hub's own document URL behind as what
+ * looks like a statically configured client: never re-derived, and flagged to the
+ * user as a `clientId` to remove.
+ *
+ * The stored side is the only source. An incoming marker is always discarded
+ * first, so changing `clientId` - or asserting the marker for a client the hub
+ * did not publish - cannot inherit it.
+ */
+export const applyStoredMetadataDocumentMarker = (
+  config: ServerConfig,
+  stored?: ServerConfig,
+): ServerConfig => {
+  if (!config.oauth) {
+    return config;
+  }
+
+  delete config.oauth.clientIdIsMetadataDocument;
+
+  const storedClientId = stored?.oauth?.clientId;
+  if (
+    stored?.oauth?.clientIdIsMetadataDocument === true &&
+    storedClientId !== undefined &&
+    config.oauth.clientId === storedClientId
+  ) {
+    config.oauth.clientIdIsMetadataDocument = true;
+  }
+
+  return config;
+};
+
 export const normalizeServerConfigForPersistence = (config: ServerConfig): ServerConfig => {
   const normalizedType = inferServerType(config);
   resolveUpstreamProtocolMode({ ...config, type: normalizedType });
@@ -565,6 +678,7 @@ export const normalizeServerConfigForPersistence = (config: ServerConfig): Serve
     );
   }
   const openapi = normalizeOpenApi(config.openapi);
+  const graphql = normalizeGraphQl(config.graphql);
   if (normalizedType === 'openapi' && oauth?.identityMode === 'personal') {
     if (
       !oauth.clientId ||
@@ -688,6 +802,21 @@ export const normalizeServerConfigForPersistence = (config: ServerConfig): Serve
     return normalized;
   }
 
+  if (normalizedType === 'graphql') {
+    normalized.url = url;
+    normalized.command = undefined;
+    normalized.args = undefined;
+    normalized.env = undefined;
+    normalized.headers = headers;
+    normalized.passthroughHeaders = undefined;
+    normalized.oauth = undefined;
+    normalized.enableKeepAlive = undefined;
+    normalized.keepAliveInterval = undefined;
+    normalized.openapi = undefined;
+    normalized.graphql = graphql;
+    return normalized;
+  }
+
   if (normalizedType === 'sse' || normalizedType === 'streamable-http') {
     const keepAliveEnabled = config.enableKeepAlive === true;
 
@@ -714,6 +843,7 @@ export const normalizeServerConfigForPersistence = (config: ServerConfig): Serve
   normalized.enableKeepAlive = undefined;
   normalized.keepAliveInterval = undefined;
   normalized.openapi = undefined;
+  normalized.graphql = undefined;
 
   return normalized;
 };
