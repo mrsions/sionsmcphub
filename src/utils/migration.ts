@@ -3,6 +3,10 @@ import {
   readStoredMetadataUrl,
   readStoredServerTags,
 } from './serverConfigPersistence.js';
+import {
+  decryptServerSecretRecord,
+  encryptServerSecretRecord,
+} from './serverSecretEncryption.js';
 import { isReplicaMode } from './replicaMode.js';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -26,6 +30,7 @@ import { BuiltinPromptRepository } from '../db/repositories/BuiltinPromptReposit
 import { BuiltinResourceRepository } from '../db/repositories/BuiltinResourceRepository.js';
 import { PasskeyDaoImpl } from '../dao/PasskeyDao.js';
 import { PasskeyDaoDbImpl } from '../dao/PasskeyDaoDbImpl.js';
+import { isAuditTableAvailable } from '../services/auditService.js';
 import { logger } from './logger.js';
 
 /**
@@ -191,8 +196,11 @@ export async function migrateToDatabase(seedServersAndGroups = true): Promise<bo
             command: config.command,
             requiresStdioOwnerGrant: config.requiresStdioOwnerGrant === true,
             args: config.args,
-            env: config.env,
-            headers: config.headers,
+            env: encryptServerSecretRecord('env', decryptServerSecretRecord('env', config.env)),
+            headers: encryptServerSecretRecord(
+              'headers',
+              decryptServerSecretRecord('headers', config.headers),
+            ),
             enabled: config.enabled !== undefined ? config.enabled : true,
             owner: config.owner,
             visibility: config.visibility ?? 'private',
@@ -208,6 +216,7 @@ export async function migrateToDatabase(seedServersAndGroups = true): Promise<bo
             options: Object.keys(options).length > 0 ? options : config.options,
             oauth: config.oauth,
             openapi: config.openapi,
+            graphql: config.graphql,
             passthroughHeaders: config.passthroughHeaders,
             perSessionClient: config.perSessionClient,
             credentialTemplate: config.credentialTemplate,
@@ -283,7 +292,7 @@ export async function migrateToDatabase(seedServersAndGroups = true): Promise<bo
           ...(key.tokenHash
             ? { tokenHash: key.tokenHash, tokenPrefix: key.tokenPrefix }
             : { token: key.token }),
-          enabled: key.enabled,
+          enabled: key.enabled === true,
           kind: key.kind ?? 'system',
           owner: key.owner,
           accessType: key.accessType,
@@ -551,6 +560,9 @@ export async function initializeDatabaseMode(): Promise<boolean> {
     }
 
     await syncSettingsToDatabase();
+    if (typeof isAuditTableAvailable === 'function') {
+      await isAuditTableAvailable();
+    }
 
     logger.log('✅ Database mode initialized successfully');
     return true;

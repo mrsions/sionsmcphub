@@ -29,6 +29,7 @@ import {
   createServer,
   batchCreateServers,
   previewOpenApiToolStatsHandler,
+  previewGraphQLToolStatsHandler,
   updateServer,
   deleteServer,
   toggleServer,
@@ -191,6 +192,7 @@ import {
   updateClientConfiguration,
   deleteClientRegistration,
 } from '../controllers/oauthDynamicRegistrationController.js';
+import { getCimdClientMetadata } from '../controllers/cimdClientMetadataController.js';
 import {
   getBearerKeys,
   getPersonalBearerKeyServerOptions,
@@ -354,6 +356,10 @@ export const initRoutes = async (app: express.Application): Promise<void> => {
   app.put('/oauth/register/:clientId', mcpConnectionRateLimiter, updateClientConfiguration); // Update client configuration
   app.delete('/oauth/register/:clientId', mcpConnectionRateLimiter, deleteClientRegistration); // Delete client registration
 
+  // SEP-991 Client ID Metadata Document describing MCPHub as a client of upstream
+  // authorization servers (public: the authorization server fetches it by URL)
+  app.get('/oauth/client-metadata.json', mcpConnectionRateLimiter, getCimdClientMetadata);
+
   authenticatedRouter.use(authenticatedRouteRateLimiter);
   authenticatedRouter.get(
     '/cluster',
@@ -437,6 +443,11 @@ export const initRoutes = async (app: express.Application): Promise<void> => {
     '/servers/openapi/tool-stats',
     requireManagementPermission('server.list'),
     previewOpenApiToolStatsHandler,
+  );
+  authenticatedRouter.post(
+    '/servers/graphql/tool-stats',
+    requireManagementPermission('server.list'),
+    previewGraphQLToolStatsHandler,
   );
   authenticatedRouter.put(
     '/servers/:name',
