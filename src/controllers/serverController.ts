@@ -171,6 +171,7 @@ import {
 import { previewOpenApiToolStats } from '../services/openApiToolStatsService.js';
 import { previewGraphQLToolStats } from '../services/graphqlToolStatsService.js';
 import { logger } from '../utils/logger.js';
+import { isValidJsonBodyLimit } from '../utils/bearerAuth.js';
 import { maskBearerKey } from '../utils/bearerKeyToken.js';
 import { findToolConfigKey, resolveRuntimeToolName } from '../utils/toolConfig.js';
 
@@ -960,8 +961,19 @@ export const batchCreateServers = async (req: Request, res: Response): Promise<v
     const currentUser = getRequestUser(req);
     const defaultOwner = currentUser?.username || 'admin';
 
-    for (const server of servers) {
-      const { name, config } = server;
+    for (const server of servers as unknown[]) {
+      // Report a null or non-object entry as a failed item instead of throwing,
+      // which would answer 500 for the whole batch.
+      if (!server || typeof server !== 'object' || Array.isArray(server)) {
+        results.push({
+          name: 'unknown',
+          success: false,
+          message: 'Server entry must be an object',
+        });
+        failureCount++;
+        continue;
+      }
+      const { name, config } = server as AddServerRequest;
 
       // Validate server configuration
       let validation: ReturnType<typeof validateServerConfig>;
@@ -2628,6 +2640,17 @@ export const updateSystemConfig = async (req: Request, res: Response): Promise<v
       res.status(400).json({
         success: false,
         message: 'routing.allowAuthorizationPassthrough must be a boolean',
+      });
+      return;
+    }
+    if (
+      typeof routing?.jsonBodyLimit === 'string' &&
+      routing.jsonBodyLimit.trim() &&
+      !isValidJsonBodyLimit(routing.jsonBodyLimit)
+    ) {
+      res.status(400).json({
+        success: false,
+        message: 'routing.jsonBodyLimit must be a size from 1kb to 100mb, such as 1mb or 512kb',
       });
       return;
     }
