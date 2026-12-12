@@ -310,11 +310,21 @@
       "endpoints": "MCP Endpoints",
       "endpointsHint": "Используйте эти URL в Claude Desktop, Cursor или другом клиенте MCP"
     },
-    "servers": { "title": "Управление серверами" },
-    "groups": { "title": "Управление группами" },
-    "prompts": { "title": "Встроенные Prompts" },
-    "resources": { "title": "Встроенные Resources" },
-    "users": { "title": "Управление пользователями" },
+    "servers": {
+      "title": "Управление серверами"
+    },
+    "groups": {
+      "title": "Управление группами"
+    },
+    "prompts": {
+      "title": "Встроенные Prompts"
+    },
+    "resources": {
+      "title": "Встроенные Resources"
+    },
+    "users": {
+      "title": "Управление пользователями"
+    },
     "settings": {
       "title": "Настройки",
       "language": "Язык",
@@ -326,8 +336,12 @@
       "smartRouting": "Умная маршрутизация",
       "oauthServer": "Сервер OAuth"
     },
-    "market": { "title": "Каталог локальных и облачных серверов" },
-    "logs": { "title": "Системные логи" }
+    "market": {
+      "title": "Каталог локальных и облачных серверов"
+    },
+    "logs": {
+      "title": "Системные логи"
+    }
   },
   "logs": {
     "filters": "Фильтры",
@@ -513,6 +527,8 @@
     "grantingAccessTo": "Предоставление доступа к:",
     "resourceAll": "Все серверы MCP",
     "resourceSmart": "Умная маршрутизация",
+    "resourceAdmin": "Администрирование MCPHub",
+    "resourceAdminWarning": "Это приложение сможет управлять серверами, группами, инструментами, ключами и настройками этого хаба с вашими правами.",
     "resourceServer": "Сервер MCP: {{name}}",
     "resourceGroup": "Группа MCP: {{name}}",
     "clientId": "ID клиента",
@@ -705,6 +721,33 @@
     "restoreDefaultFailed": "Не удалось восстановить описание Prompt по умолчанию"
   },
   "settings": {
+    "mcpEvents": {
+      "relayUrl": "URL для ретрансляции вебхуков",
+      "modeOff": "Отключено",
+      "modeDirect": "Прямая доставка с доверенного сервера",
+      "modeRelay": "Ретрансляция через MCPHub",
+      "title": "MCP Events",
+      "description": "Управление доставкой вебхуков и подписками на события.",
+      "enabled": "Включить MCP Events",
+      "authorizationUrl": "URL авторизации доставки",
+      "trustedServers": "Способ доставки вебхуков для каждого сервера",
+      "noServers": "Нет доступных вышестоящих серверов.",
+      "callbackOrigins": "Разрешённые источники для обратных вызовов",
+      "callbackOriginsHelp": "Укажите точные HTTPS-источники, по одному в строке.",
+      "chatgptCallbackOrigins": "Источники для обратных вызовов ChatGPT",
+      "chatgptCallbackOriginsHelp": "Укажите разрешённые HTTPS-источники, для которых нужно включить совместимость с ChatGPT, по одному в строке.",
+      "maxLifetime": "Максимальный срок действия подписки (в секундах)",
+      "saveRevokes": "При сохранении этих настроек все активные подписки будут отменены.",
+      "subscriptions": "Активные подписки",
+      "refresh": "Обновить",
+      "noSubscriptions": "Нет активных подписок.",
+      "revoke": "Отменить подписку",
+      "revokeEvent": "Отменить подписку на событие {{event}}",
+      "loadFailed": "Не удалось загрузить MCP Events.",
+      "saveFailed": "Не удалось сохранить настройки MCP Events.",
+      "revokeFailed": "Не удалось отменить подписку.",
+      "unavailable": "MCP Events доступны только при самостоятельном развёртывании одного экземпляра MCPHub."
+    },
     "dashboardName": "Название панели",
     "dashboardNameDescription": "Отображается в боковой панели, заголовке, на странице входа и вкладке браузера. Оставьте пустым для восстановления названия по умолчанию.",
     "dashboardNameSaveFailed": "Не удалось сохранить название панели",
@@ -964,6 +1007,10 @@
     "toolResultCompressionMinTokensDescription": "Сжимать только текстовые блоки не меньше указанного размера.",
     "toolResultCompressionMaxOutputTokens": "Лимит токенов результата",
     "toolResultCompressionMaxOutputTokensDescription": "Целевое максимальное число токенов для каждого сжатого текстового блока.",
+    "toolResultCompressionBinaryPayloadMaxTokens": "Лимит двоичных данных",
+    "toolResultCompressionBinaryPayloadMaxTokensDescription": "Результаты, состоящие преимущественно из двоичных данных в кодировке Base64, не обрезаются. В пределах лимита токенов они передаются без изменений. При превышении лимита возвращается ошибка с рекомендацией читать данные меньшими частями.",
+    "toolResultCompressionExcludedServers": "Исключённые серверы",
+    "toolResultCompressionExcludedServersDescription": "Укажите через запятую имена серверов, результаты вызовов инструментов которых не нужно сжимать.",
     "fileStagingTitle": "Передача файлов",
     "fileStagingEnable": "Включить передачу файлов",
     "fileStagingDescription": "Позволяет инструментам обмениваться файлами через Hub вместо передачи большого содержимого непосредственно в запросах. Передача включается отдельно для каждого инструмента; Hub хранит файлы в своём томе данных.",
@@ -1158,7 +1205,23 @@
     "validationPositiveInteger": "{{field}} должно быть положительным числом.",
     "validationRange": "{{field}} должно быть в диапазоне от {{min}} до {{max}}.",
     "selectAtLeastOneGroupOrServer": "Выберите хотя бы одну группу или сервер",
-    "selectAtLeastOneExcludedGroupOrServer": "Выберите хотя бы одну группу или сервер для исключения"
+    "selectAtLeastOneExcludedGroupOrServer": "Выберите хотя бы одну группу или сервер для исключения",
+    "adminMcp": {
+      "title": "Административная конечная точка MCP",
+      "description": "Позволяет агенту управлять серверами, инструментами, группами, ключами и настройками этого хаба по MCP через /mcp-admin. Она никогда не вызывает инструменты вышестоящих серверов.",
+      "enabled": "Включить административную конечную точку MCP",
+      "enabledDescription": "По умолчанию выключена. Пока она выключена, /mcp-admin отвечает 404.",
+      "readOnly": "Только чтение",
+      "readOnlyDescription": "Доступны только инструменты списка и чтения. Инструменты записи скрыты и отклоняются.",
+      "endpoint": "URL конечной точки",
+      "copyEndpoint": "Скопировать URL конечной точки",
+      "credentials": "Принимаемые учётные данные: OAuth-токены MCPHub, выданные для этой конечной точки, JWT forward-auth и системные bearer-ключи с полным доступом. Каждый инструмент авторизуется так же, как соответствующее действие в панели управления для вошедшего пользователя.",
+      "isolation": "Подключайте агента к этой конечной точке отдельно. Не объединяйте её в одном агенте с обычной группой или другими MCP-серверами: результаты их инструментов могут содержать инструкции, направленные на эти инструменты управления.",
+      "skipAuthWarning": "Аутентификация отключена (routing.skipAuth), поэтому конечная точка отклоняет все запросы, пока она не будет снова включена.",
+      "envOverridden": "Включение конечной точки задаётся переменной MCPHUB_ADMIN_MCP; чтобы изменить его, измените эту переменную окружения.",
+      "hosted": "Административная конечная точка MCP недоступна в размещённом режиме.",
+      "saveFailed": "Не удалось обновить настройки административной конечной точки MCP"
+    }
   },
   "server": {
     "protocolVersion": "Протокол MCP",
@@ -1455,6 +1518,7 @@
     "validationPersonalOAuthRequired": "Для личного OAuth необходимы ID клиента, Endpoint авторизации и Endpoint токенов.",
     "validationCredentialSlotNameRequired": "Для каждого поля учётных данных необходимо указать имя.",
     "validationCredentialSlotAllowedRequired": "Для полей учётных данных URL необходимо хотя бы одно разрешённое значение.",
+    "validationCredentialSlotPrefixInvalid": "Префикс значения должен содержать не более 64 печатных символов ASCII и не может начинаться с пробела.",
     "validationTimeoutRange": "Timeout запроса должен составлять не менее 1000 мс.",
     "validationMaxTotalTimeoutMin": "Максимальный общий Timeout должен составлять не менее 1000 мс.",
     "validationMaxBufferSizeMin": "Лимит буфера stdio должен быть положительным целым числом.",
@@ -1505,18 +1569,54 @@
         "label": "Общий HTTP",
         "hint": "Базовая запись: для удалённых Endpoints — HTTP (источники SSE содержат маркер \"type\": \"sse\"), для локальных серверов — stdio (command/args/env). Вставьте запись в список серверов клиента; для большинства клиентов используйте общий формат (mcpServers)."
       },
-      "claude-code": { "label": "Claude Code", "hint": "Claude Code: `claude mcp add` или блок mcpServers в ~/.claude.json." },
-      "cursor": { "label": "Cursor", "hint": "Cursor: .cursor/mcp.json в проекте или ~/.cursor/mcp.json глобально." },
-      "vscode": { "label": "VS Code / Copilot", "hint": "VS Code / Copilot: .vscode/mcp.json в рабочем пространстве или mcp.json в профиле пользователя." },
-      "codex": { "label": "Codex", "hint": "Codex: ~/.codex/config.toml или .codex/config.toml на уровне проекта." },
-      "opencode": { "label": "OpenCode", "hint": "OpenCode: ~/.config/opencode/opencode.json глобально или opencode.json в проекте." },
-      "windsurf": { "label": "Windsurf", "hint": "Windsurf: ~/.codeium/windsurf/mcp_config.json." },
-      "cherry-studio": { "label": "Cherry Studio", "hint": "Cherry Studio: Settings > MCP Servers > Add Server > Import JSON." },
-      "codebuddy": { "label": "CodeBuddy Code", "hint": "CodeBuddy Code: ~/.codebuddy/.mcp.json глобально или .mcp.json в проекте." },
-      "qoder": { "label": "Qoder", "hint": "Qoder: Settings > MCP > Add Manually, затем вставьте JSON." },
-      "trae": { "label": "TRAE", "hint": "TRAE: Settings > MCP > Add > Add Manually, затем вставьте JSON." },
-      "zcode": { "label": "ZCode", "hint": "ZCode: Settings > MCP Servers > New MCP Server > Full configuration." },
-      "workbuddy": { "label": "WorkBuddy", "hint": "WorkBuddy: Plugins > MCP Servers > Configure MCP или ~/.workbuddy/mcp.json." }
+      "claude-code": {
+        "label": "Claude Code",
+        "hint": "Claude Code: `claude mcp add` или блок mcpServers в ~/.claude.json."
+      },
+      "cursor": {
+        "label": "Cursor",
+        "hint": "Cursor: .cursor/mcp.json в проекте или ~/.cursor/mcp.json глобально."
+      },
+      "vscode": {
+        "label": "VS Code / Copilot",
+        "hint": "VS Code / Copilot: .vscode/mcp.json в рабочем пространстве или mcp.json в профиле пользователя."
+      },
+      "codex": {
+        "label": "Codex",
+        "hint": "Codex: ~/.codex/config.toml или .codex/config.toml на уровне проекта."
+      },
+      "opencode": {
+        "label": "OpenCode",
+        "hint": "OpenCode: ~/.config/opencode/opencode.json глобально или opencode.json в проекте."
+      },
+      "windsurf": {
+        "label": "Windsurf",
+        "hint": "Windsurf: ~/.codeium/windsurf/mcp_config.json."
+      },
+      "cherry-studio": {
+        "label": "Cherry Studio",
+        "hint": "Cherry Studio: Settings > MCP Servers > Add Server > Import JSON."
+      },
+      "codebuddy": {
+        "label": "CodeBuddy Code",
+        "hint": "CodeBuddy Code: ~/.codebuddy/.mcp.json глобально или .mcp.json в проекте."
+      },
+      "qoder": {
+        "label": "Qoder",
+        "hint": "Qoder: Settings > MCP > Add Manually, затем вставьте JSON."
+      },
+      "trae": {
+        "label": "TRAE",
+        "hint": "TRAE: Settings > MCP > Add > Add Manually, затем вставьте JSON."
+      },
+      "zcode": {
+        "label": "ZCode",
+        "hint": "ZCode: Settings > MCP Servers > New MCP Server > Full configuration."
+      },
+      "workbuddy": {
+        "label": "WorkBuddy",
+        "hint": "WorkBuddy: Plugins > MCP Servers > Configure MCP или ~/.workbuddy/mcp.json."
+      }
     }
   },
   "mcpb": {
@@ -1978,6 +2078,11 @@
     "slots": "Поля личных учётных данных",
     "slotsHint": "Указывайте только имена полей. Для каждого поля необходима личная привязка; учётные данные организации никогда не используются как Fallback.",
     "target": "Назначение учётных данных",
+    "prefix": "Префикс",
+    "prefixHint": "Необязательно. Префикс добавляется перед значением каждого пользователя, если оно ещё не начинается с этого префикса.",
+    "prefixPreview": "Будет отправлено:",
+    "prefixPreviewValue": "значение",
+    "prefixApplied": "Префикс {{prefix}} добавляется автоматически. Введите значение без него.",
     "urlHint": "Для полей URL используйте {{placeholder}} как полную метку имени хоста или сегмент пути и перечислите допустимые значения ниже.",
     "allowed": "Допустимые значения (по одному на строку)",
     "argsHint": "Для полей аргументов используйте {{placeholder}} в аргументе, заменив API_KEY именем поля. Значения вставляются буквально, без использования оболочки.",
@@ -2113,5 +2218,27 @@
     "failedToUpdateRouteConfig": "Не удалось обновить настройки маршрутизации",
     "failedToUpdateSmartRoutingConfig": "Не удалось обновить настройки умной маршрутизации",
     "failedToUpdateBetterAuthConfig": "Не удалось обновить настройки Better Auth"
+  },
+  "userGroups": {
+    "title": "Группы пользователей",
+    "countLabel": "групп пользователей",
+    "add": "Добавить группу пользователей",
+    "empty": "Групп пользователей пока нет",
+    "name": "Название",
+    "description": "Описание",
+    "members": "Участники",
+    "manageMembers": "Участники",
+    "createTitle": "Создать группу пользователей",
+    "editTitle": "Редактировать группу пользователей",
+    "membersModalTitle": "Управление участниками — {{name}}",
+    "membersModalHint": "Выберите ручных участников для этой группы. Синхронизированные извне участники отображаются в виде значков и сохраняются автоматически.",
+    "confirmDelete": "Удалить группу пользователей",
+    "deleteWarning": "Вы уверены, что хотите удалить группу пользователей \"{{name}}\"? Она будет удалена у пользователей и из общих ресурсов.",
+    "nameRequired": "Название группы пользователей обязательно",
+    "fetchError": "Не удалось загрузить группы пользователей",
+    "saveError": "Не удалось сохранить группу пользователей",
+    "deleteError": "Не удалось удалить группу пользователей",
+    "membersFetchError": "Не удалось загрузить участников группы",
+    "membersSaveError": "Не удалось сохранить участников группы"
   }
 }

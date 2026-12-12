@@ -1,5 +1,6 @@
 import { normalizeEmbeddingProvider } from '../utils/embeddingProvider.js';
-import { withKeyedLock } from '../services/replicaLock.js';
+import { withServerConfigLock } from '../services/serverConfigLock.js';
+import { listAvailableUserGroupNames } from '../services/userGroupService.js';
 import { presentServerValues, applyServerValueUpdates } from '../utils/serverValueVisibility.js';
 import { validateToolPolicies } from '../utils/toolPolicy.js';
 import {
@@ -61,11 +62,8 @@ import { cloneDefaultOAuthServerConfig } from '../constants/oauthServerDefaults.
 import {
   getBearerKeyDao,
   getGroupDao,
-  getOAuthClientDao,
-  getOAuthTokenDao,
   getServerDao,
   getSystemConfigDao,
-  getUserConfigDao,
   getUserDao,
 } from '../dao/DaoFactory.js';
 import { migrateLegacySmartRoutingConfig } from '../dao/SystemConfigDao.js';
@@ -97,6 +95,10 @@ import {
 } from '../utils/serverConfigValidation.js';
 import { validateServerName } from '../utils/serverNameValidation.js';
 import { isSkillImportProxy } from '../services/proxy.js';
+import {
+  DEFAULT_BINARY_PAYLOAD_MAX_TOKENS,
+  normalizeExcludedServers,
+} from '../services/toolResultCompressionService.js';
 import { normalizeOidcLogoutRedirectUrl } from '../utils/oidcLogoutRedirect.js';
 import { runAfterTransactionCommit, withDatabaseSavepoint } from '../db/transactionContext.js';
 import { respondAfterConfigurationCommit } from '../middlewares/replicaConfig.js';
@@ -156,8 +158,10 @@ const SYSTEM_CONFIG_AUDIT_FIELDS = new Set([
   'fileStaging',
   'network',
   'toolPolicies',
+  'adminMcp',
 ]);
 import { setCachedSystemConfig } from '../utils/systemConfigCache.js';
+import { resolveAdminMcpSettings } from '../services/adminMcp/settings.js';
 import { getDefaultInstallBaseUrl, withResolvedInstallBaseUrl } from '../utils/installBaseUrl.js';
 import {
   getSmartRoutingConfig,
@@ -418,10 +422,11 @@ export const getServerShareCandidates = async (req: Request, res: Response): Pro
       .filter((username) => username !== effectiveOwner)
       .sort((left, right) => left.localeCompare(right));
 
+    const userGroups = await listAvailableUserGroupNames();
     res.json({
       success: true,
       data: usernames,
-      userGroups: [...new Set(users.flatMap((user) => user.userGroups ?? []))].sort(),
+      userGroups,
     });
   } catch (error) {
     logger.error('Failed to get server share candidates:', error);
@@ -434,23 +439,16 @@ export const getServerShareCandidates = async (req: Request, res: Response): Pro
 
 export const getAllSettings = async (req: Request, res: Response): Promise<void> => {
   try {
-    const [
-      servers,
-      users,
-      groups,
-      systemConfigResult,
-      userConfigs,
-      oauthClients,
-      oauthTokens,
-      bearerKeys,
-    ] = await Promise.all([
+    // Issue #1769: this endpoint used to ship password hashes, OAuth client
+    // secrets, raw OAuth tokens and per-user configs to any admin browser tab,
+    // extension or proxy. None of them has a dashboard consumer — oauthClients
+    // has none at all, and /users already serves the password-free projection —
+    // so they are not read here anymore instead of being masked downstream.
+    const [servers, users, groups, systemConfigResult, bearerKeys] = await Promise.all([
       getServerDao().findAll(),
       getUserDao().findAll(),
       getGroupDao().findAll(),
       getSystemConfigDao().get(),
-      getUserConfigDao().getAll(),
-      getOAuthClientDao().findAll(),
-      getOAuthTokenDao().findAll(),
       getBearerKeyDao().findAll(),
     ]);
 
@@ -512,6 +510,8 @@ export const getAllSettings = async (req: Request, res: Response): Promise<void>
         minTokens: 2000,
         maxOutputTokens: 1200,
         strategy: 'auto',
+        binaryPayloadMaxTokens: DEFAULT_BINARY_PAYLOAD_MAX_TOKENS,
+        excludedServers: [],
       };
     }
 
@@ -551,13 +551,18 @@ export const getAllSettings = async (req: Request, res: Response): Promise<void>
     );
 
     const settings: McpSettings = {
-      users,
+      // McpSettings.users is the persisted shape (password required); this
+      // response never carries it. ponytail: local cast — split the response
+      // type out of McpSettings if another caller needs the distinction.
+      users: users.map(({ password: _password, ...user }) => user) as McpSettings['users'],
       mcpServers,
       groups,
-      systemConfig: systemConfigForResponse,
-      userConfigs,
-      oauthClients,
-      oauthTokens,
+      systemConfig: {
+        ...systemConfigForResponse,
+        // Effective values: the dashboard shows what the endpoint does, including
+        // an environment override or hosted mode.
+        adminMcp: resolveAdminMcpSettings(systemConfig),
+      },
       bearerKeys: bearerKeys.map(({ tokenHash, tokenPrefix, ...key }) => ({
         ...key,
         kind: key.kind ?? 'system',
@@ -1595,18 +1600,10 @@ const updateServerConfig = async (req: Request, res: Response): Promise<void> =>
   }
 };
 
-export const updateServer = (req: Request, res: Response): Promise<void> => {
-  const name = req.params.name ?? '';
-  const target = validateServerName(req.body?.newName).normalized;
-  const lock = (serverName: string) => JSON.stringify(['server-config', serverName]);
-  const update = () => updateServerConfig(req, res);
-
-  if (!target || target === name) return withKeyedLock(lock(name), update);
-
-  // A rename can publish the target name before its configuration write finishes.
-  const [first, second] = [name, target].sort();
-  return withKeyedLock(lock(first), () => withKeyedLock(lock(second), update));
-};
+export const updateServer = (req: Request, res: Response): Promise<void> =>
+  withServerConfigLock(req.params.name ?? '', req.body?.newName, () =>
+    updateServerConfig(req, res),
+  );
 
 export const getServerConfig = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -2642,6 +2639,7 @@ export const updateSystemConfig = async (req: Request, res: Response): Promise<v
       fileStaging: requestFileStaging,
       network,
       toolPolicies,
+      adminMcp,
     } = req.body;
     if (
       oauthServer?.approvalLifetime !== undefined &&
@@ -2829,7 +2827,9 @@ export const updateSystemConfig = async (req: Request, res: Response): Promise<v
       (typeof toolResultCompression.enabled === 'boolean' ||
         typeof toolResultCompression.minTokens === 'number' ||
         typeof toolResultCompression.maxOutputTokens === 'number' ||
-        typeof toolResultCompression.strategy === 'string');
+        typeof toolResultCompression.strategy === 'string' ||
+        typeof toolResultCompression.binaryPayloadMaxTokens === 'number' ||
+        Array.isArray(toolResultCompression.excludedServers));
 
     const hasMcpRouterUpdate =
       mcpRouter &&
@@ -2848,6 +2848,21 @@ export const updateSystemConfig = async (req: Request, res: Response): Promise<v
     const hasSessionRebuildUpdate = typeof enableSessionRebuild === 'boolean';
 
     const hasActivityLogUpdate = activityLog && typeof activityLog.storeToolPayload === 'boolean';
+
+    if (adminMcp !== undefined) {
+      if (typeof adminMcp !== 'object' || adminMcp === null || Array.isArray(adminMcp)) {
+        res.status(400).json({ success: false, message: 'adminMcp must be an object' });
+        return;
+      }
+      for (const field of ['enabled', 'readOnly'] as const) {
+        if (adminMcp[field] !== undefined && typeof adminMcp[field] !== 'boolean') {
+          res.status(400).json({ success: false, message: `adminMcp.${field} must be a boolean` });
+          return;
+        }
+      }
+    }
+    const hasAdminMcpUpdate =
+      typeof adminMcp?.enabled === 'boolean' || typeof adminMcp?.readOnly === 'boolean';
 
     let validatedAuditRetentionDays: number | undefined;
     if (audit !== undefined) {
@@ -2923,6 +2938,7 @@ export const updateSystemConfig = async (req: Request, res: Response): Promise<v
       !hasAuditUpdate &&
       !hasFileStagingUpdate &&
       !hasNetworkUpdate &&
+      !hasAdminMcpUpdate &&
       toolPolicies === undefined
     ) {
       res.status(400).json({
@@ -2993,6 +3009,8 @@ export const updateSystemConfig = async (req: Request, res: Response): Promise<v
           minTokens: 2000,
           maxOutputTokens: 1200,
           strategy: 'auto',
+          binaryPayloadMaxTokens: DEFAULT_BINARY_PAYLOAD_MAX_TOKENS,
+          excludedServers: [],
         },
         mcpRouter: {
           apiKey: '',
@@ -3050,6 +3068,8 @@ export const updateSystemConfig = async (req: Request, res: Response): Promise<v
         minTokens: 2000,
         maxOutputTokens: 1200,
         strategy: 'auto',
+        binaryPayloadMaxTokens: DEFAULT_BINARY_PAYLOAD_MAX_TOKENS,
+        excludedServers: [],
       };
     }
 
@@ -3518,6 +3538,16 @@ export const updateSystemConfig = async (req: Request, res: Response): Promise<v
           ? (normalized as any)
           : 'auto';
       }
+      if (
+        typeof toolResultCompression.binaryPayloadMaxTokens === 'number' &&
+        Number.isFinite(toolResultCompression.binaryPayloadMaxTokens) &&
+        toolResultCompression.binaryPayloadMaxTokens >= 1
+      ) {
+        target.binaryPayloadMaxTokens = Math.floor(toolResultCompression.binaryPayloadMaxTokens);
+      }
+      if (Array.isArray(toolResultCompression.excludedServers)) {
+        target.excludedServers = normalizeExcludedServers(toolResultCompression.excludedServers);
+      }
     }
 
     if (oauthServer) {
@@ -3730,6 +3760,14 @@ export const updateSystemConfig = async (req: Request, res: Response): Promise<v
     }
 
     if (toolPolicies !== undefined) systemConfig.toolPolicies = toolPolicies;
+
+    if (hasAdminMcpUpdate) {
+      systemConfig.adminMcp = {
+        ...systemConfig.adminMcp,
+        ...(typeof adminMcp.enabled === 'boolean' ? { enabled: adminMcp.enabled } : {}),
+        ...(typeof adminMcp.readOnly === 'boolean' ? { readOnly: adminMcp.readOnly } : {}),
+      };
+    }
 
     // Save using DAO (supports both file and database modes)
     try {
