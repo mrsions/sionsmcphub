@@ -663,6 +663,11 @@
     "reset": "Sıfırla"
   },
   "clientConfig": {
+    "marketplaceButton": "Eklenti pazarı",
+    "marketplaceTitle": "Özel eklenti pazarı",
+    "marketplaceUrl": "Temel URL olarak localhost dışında erişilebilir bir HTTPS adresi ayarlayın.",
+    "marketplaceAdmin": "Bu ayarları güncellemek için yöneticinize başvurun.",
+    "marketplace": "Grup anahtarıyla ~/.claude/settings.json dosyasına ekleyin ve MCP için MCPHUB_TOKEN ayarlayın.",
     "title": "MCP yapılandırmasını kopyala",
     "description": "{{name}} için doğrudan yapıştırılabilir yapılandırmayı kopyalamak üzere istemcinizi seçin.",
     "menuItem": "MCP yapılandırmasını kopyala",
@@ -1406,6 +1411,7 @@
     "codeModeCpuTimeoutMs": "JS CPU Zaman Aşımı (ms)",
     "codeModeMemoryLimitMb": "Bellek Sınırı (MB)",
     "codeModeMaxToolCalls": "Maks. Araç Çağrısı",
+    "codeModeMaxSearchCalls": "Maks. Araç Araması",
     "codeModeMaxSourceBytes": "Maks. Kaynak Boyutu (bayt)",
     "codeModeMaxLogBytes": "Maks. Günlük Boyutu (bayt)",
     "codeModeMaxToolResultBytes": "Maks. Ara Sonuç (bayt)",
