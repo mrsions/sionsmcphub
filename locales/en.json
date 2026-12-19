@@ -662,6 +662,11 @@
     "reset": "Reset"
   },
   "clientConfig": {
+    "marketplaceButton": "Marketplace",
+    "marketplaceTitle": "Private plugin marketplace",
+    "marketplaceUrl": "Set Base URL to a reachable HTTPS address outside localhost.",
+    "marketplaceAdmin": "Ask an administrator to update these settings.",
+    "marketplace": "Merge into ~/.claude/settings.json with a group key. Set MCPHUB_TOKEN for MCP.",
     "title": "Copy MCP configuration",
     "description": "Pick your client to copy a ready-to-paste configuration for {{name}}.",
     "menuItem": "Copy MCP config",
@@ -1407,6 +1412,7 @@
     "codeModeCpuTimeoutMs": "JS CPU Timeout (ms)",
     "codeModeMemoryLimitMb": "Memory Cap (MB)",
     "codeModeMaxToolCalls": "Max Tool Calls",
+    "codeModeMaxSearchCalls": "Max Tool Searches",
     "codeModeMaxSourceBytes": "Max Source Size (bytes)",
     "codeModeMaxLogBytes": "Max Log Size (bytes)",
     "codeModeMaxToolResultBytes": "Max Intermediate Result (bytes)",

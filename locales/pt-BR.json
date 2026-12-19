@@ -649,6 +649,11 @@
     "loading": "Carregando..."
   },
   "clientConfig": {
+    "marketplaceButton": "Marketplace",
+    "marketplaceTitle": "Marketplace privado de plugins",
+    "marketplaceUrl": "Defina uma URL base HTTPS acessível que não seja localhost.",
+    "marketplaceAdmin": "Peça a um administrador para atualizar essas configurações.",
+    "marketplace": "Mescle em ~/.claude/settings.json com uma chave de grupo e defina MCPHUB_TOKEN para MCP.",
     "title": "Copiar configuração MCP",
     "description": "Escolha o cliente para copiar a configuração de {{name}} e colá-la onde precisar.",
     "menuItem": "Copiar configuração MCP",
@@ -1350,6 +1355,7 @@
     "codeModeCpuTimeoutMs": "Tempo máximo de CPU para JavaScript (ms)",
     "codeModeMemoryLimitMb": "Limite de memória (MB)",
     "codeModeMaxToolCalls": "Máximo de chamadas de ferramentas",
+    "codeModeMaxSearchCalls": "Máximo de buscas de ferramentas",
     "codeModeMaxSourceBytes": "Tamanho máximo do código-fonte (bytes)",
     "codeModeMaxLogBytes": "Tamanho máximo do log (bytes)",
     "codeModeMaxToolResultBytes": "Tamanho máximo do resultado intermediário (bytes)",
