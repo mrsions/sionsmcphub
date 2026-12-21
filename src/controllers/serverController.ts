@@ -58,6 +58,7 @@ import { clearAllCaches } from '../utils/cacheUtils.js';
 import { enqueueServerCleanup, requestFullResync } from '../services/embeddingSyncScheduler.js';
 import { createSafeJSON } from '../utils/serialization.js';
 import appConfig, { expandEnvVars, getNameSeparator } from '../config/index.js';
+import { pluginTokenHeader } from '../services/plugins/auth.js';
 import { cloneDefaultOAuthServerConfig } from '../constants/oauthServerDefaults.js';
 import {
   getBearerKeyDao,
@@ -167,7 +168,11 @@ const SYSTEM_CONFIG_AUDIT_FIELDS = new Set([
 ]);
 import { setCachedSystemConfig } from '../utils/systemConfigCache.js';
 import { resolveAdminMcpSettings } from '../services/adminMcp/settings.js';
-import { getDefaultInstallBaseUrl, withResolvedInstallBaseUrl } from '../utils/installBaseUrl.js';
+import {
+  getDefaultInstallBaseUrl,
+  resolveInstallBaseUrl,
+  withResolvedInstallBaseUrl,
+} from '../utils/installBaseUrl.js';
 import {
   getSmartRoutingConfig,
   parseBooleanEnvVar,
@@ -520,7 +525,8 @@ export const getAllSettings = async (req: Request, res: Response): Promise<void>
       };
     }
 
-    const systemConfigForResponse = withResolvedInstallBaseUrl(
+    const baseUrlConfigured = Boolean(resolveInstallBaseUrl(systemConfig));
+    const systemConfigWithFallback = withResolvedInstallBaseUrl(
       {
         ...systemConfig,
         // Response-only copy: `envOverriddenFields` is display metadata, not part
@@ -554,6 +560,13 @@ export const getAllSettings = async (req: Request, res: Response): Promise<void>
         basePath: appConfig.basePath,
       }),
     );
+    const systemConfigForResponse = {
+      ...systemConfigWithFallback,
+      install: {
+        ...systemConfigWithFallback.install,
+        baseUrlConfigured,
+      },
+    };
 
     const settings: McpSettings = {
       // McpSettings.users is the persisted shape (password required); this
@@ -585,6 +598,8 @@ export const getAllSettings = async (req: Request, res: Response): Promise<void>
               systemConfig: {
                 install: {
                   baseUrl: systemConfigForResponse.install?.baseUrl,
+                  marketplaceOAuth: pluginTokenHeader(systemConfig) === undefined,
+                  baseUrlConfigured: systemConfigForResponse.install?.baseUrlConfigured === true,
                   allowUserSkillImport:
                     systemConfigForResponse.install?.allowUserSkillImport === true,
                 },

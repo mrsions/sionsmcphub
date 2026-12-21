@@ -385,9 +385,11 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
       if (data.success && data.data?.systemConfig?.install) {
         const install = data.data.systemConfig.install;
         setInstallConfig({
+          marketplaceOAuth: install.marketplaceOAuth,
           pythonIndexUrl: install.pythonIndexUrl || '',
           npmRegistry: install.npmRegistry || '',
           baseUrl: install.baseUrl || 'http://localhost:3000',
+          baseUrlConfigured: install.baseUrlConfigured,
         });
       }
       if (data.success && data.data?.systemConfig?.smartRouting) {
@@ -499,7 +501,7 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
             requireState: oauth.requireState ?? defaultOauthConfig.requireState,
             allowedScopes,
             dynamicRegistration: {
-              enabled: oauth.dynamicRegistration?.enabled ?? defaultDynamic.enabled,
+              enabled: oauth.dynamicRegistration?.enabled ?? false,
               allowedGrantTypes: dynamicAllowedGrantTypes,
               requiresAuthentication:
                 oauth.dynamicRegistration?.requiresAuthentication ??
@@ -652,7 +654,13 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
             ...installFields
           } = updates;
           if (Object.keys(installFields).length > 0) {
-            setInstallConfig((prev) => ({ ...prev, ...installFields }));
+            setInstallConfig((prev) => ({
+              ...prev,
+              ...installFields,
+              ...(installFields.baseUrl !== undefined
+                ? { baseUrlConfigured: Boolean(installFields.baseUrl.trim()) }
+                : {}),
+            }));
           }
           if (nextProxy !== undefined) {
             setSkillImportProxy(nextProxy);
