@@ -33,6 +33,7 @@ export {
   summarizeToolResultForLogging,
 } from '../utils/mcpRequestLogging.js';
 import { compatibleToolNames } from '../utils/compatibleToolNames.js';
+import { callWithTasks, registerTaskHandlers } from './mcpTasks.js';
 import { getToolPolicy } from './toolPolicyService.js';
 import { getContentPolicy, type ContentAction } from './mcpContentPolicy.js';
 import type { AuthorizationAction } from './authorization/types.js';
@@ -73,7 +74,11 @@ import { isDeepStrictEqual } from 'node:util';
 import { isReplicaMode } from '../utils/replicaMode.js';
 import { withKeyedLock, withLockConnection, withReplicaLock } from './replicaLock.js';
 import type { ToolPolicyAudit } from '../types/index.js';
-import { isSafePassthroughHeader } from '../utils/passthroughHeaders.js';
+import {
+  getSensitivePassthroughTargetHeaders,
+  isSafePassthroughHeader,
+  parsePassthroughHeader,
+} from '../utils/passthroughHeaders.js';
 import { observeToolCall } from './metricsService.js';
 import {
   hasPersonalOAuth,
@@ -664,6 +669,7 @@ type McpServerDescriptor = {
   skillsDelivery?: SkillsDeliveryMode;
   upstreamSkills?: UpstreamSkills;
   resourcesSubscribe?: boolean;
+  routeServers: FilteredGroupServersResult;
 };
 
 const hasResourceSubscriptionSupport = (infos: ServerInfo[]): boolean =>
@@ -709,18 +715,20 @@ const getMcpServerDescriptor = async (group?: string): Promise<McpServerDescript
     // Built-in smart routing hints first, then the group's own text and the skills hint
     const smartRoutingInstructions =
       group && isSmartRoutingGroup(group) ? await getSmartRoutingInstructions() : undefined;
-    const { filteredServerInfos } = await getFilteredServerInfosForGroup(getGroupLookupName(group));
+    const routeServers = await getFilteredServerInfosForGroup(getGroupLookupName(group));
     return {
+      routeServers,
       name: config.mcpHubName,
       version: config.mcpHubVersion,
       group,
       instructions: joinInstructions(smartRoutingInstructions, groupInstructions),
       skillsDelivery,
-      resourcesSubscribe: hasResourceSubscriptionSupport(filteredServerInfos),
+      resourcesSubscribe: hasResourceSubscriptionSupport(routeServers.filteredServerInfos),
     };
   }
 
-  const { filteredServerInfos } = await getFilteredServerInfosForGroup(group);
+  const routeServers = await getFilteredServerInfosForGroup(group);
+  const { filteredServerInfos } = routeServers;
   const resourcesSubscribe = hasResourceSubscriptionSupport(filteredServerInfos);
   if (filteredServerInfos.length === 1) {
     const [serverInfo] = filteredServerInfos;
@@ -733,6 +741,7 @@ const getMcpServerDescriptor = async (group?: string): Promise<McpServerDescript
       clientAdvertisesSkills() &&
       !(await findRouteGroup(group));
     return {
+      routeServers,
       upstreamSkills: proxy
         ? await withReplicaServerScope(async () => {
             const visible = getVisibleServerByName(group);
@@ -760,6 +769,7 @@ const getMcpServerDescriptor = async (group?: string): Promise<McpServerDescript
     name: config.mcpHubName,
     version: config.mcpHubVersion,
     group,
+    routeServers,
     instructions: joinInstructions(groupInstructions, unknownTarget),
     appendGroupSuffix: true,
     skillsDelivery,
@@ -774,6 +784,40 @@ export const getMcpServer = async (sessionId?: string, group?: string): Promise<
 
   if (!sessionId) {
     const server = createMcpServer(descriptor.name, descriptor.version, descriptor);
+    if (RequestContextService.getInstance().getRequestContext()?.stateless) {
+      const lookup = getGroupLookupName(group);
+      const { filteredServerInfos, serverConfigsByName } = descriptor.routeServers;
+      registerTaskHandlers(server, filteredServerInfos, async (info, name) =>
+        withReplicaServerScope(async () => {
+          if (getVisibleServerByName(info.name)?.client !== info.client) return false;
+          const tool = info.tools.find(
+            (t) => normalizeToolNameForServer(info.name, t.name) === name,
+          );
+          if (!tool) return false;
+          const live = await getServerDao().findById(info.name);
+          if (
+            !live ||
+            live.enabled === false ||
+            live.id !== info.config?.id ||
+            live.owner !== info.config?.owner ||
+            !getDataService().filterData([live]).length
+          ) return false;
+          const enabled = await filterToolsByConfig(info.name, [tool], live);
+          const visible = await filterToolsByGroup(
+            lookup,
+            info.name,
+            enabled,
+            serverConfigsByName.get(info.name),
+          );
+          if (!visible.length) return false;
+          const policy = await getToolPolicy(group);
+          const decision = policy.authorizeAsync
+            ? await policy.authorizeAsync(info.name, name, false, 'tool.invoke')
+            : policy.authorize(info.name, name);
+          return decision.decision !== 'deny';
+        }),
+      );
+    }
     const authorization =
       RequestContextService.getInstance().getRequestContext()?.eventsAuthorization;
     if (group && authorization) {
@@ -1855,6 +1899,7 @@ type StdioGrantConnection = {
   release?: () => void;
 };
 
+const stdioLaunchChecks = new WeakMap<Transport, () => void | Promise<void>>();
 const stdioGrantForTransport = new WeakMap<Transport, StdioGrantConnection>();
 // A process can be running before a regular, personal, or session runtime is published.
 const stdioConnections = new Map<string, Map<StdioGrantConnection, () => void>>();
@@ -1880,7 +1925,17 @@ export const connectClientWithDiagnostics = async (
     };
   }
   try {
-    await client.connect(transport, options);
+    // The SDK spawns a disposable STDIO probe before calling the session transport's start().
+    // Check the owner before both launches. The SDK handles STDIO fallback on the session
+    // transport, keeping it under the same grant even when the probe process exits.
+    const checkLaunch = stdioLaunchChecks.get(transport);
+    if (checkLaunch) await checkLaunch();
+    await client.connect(
+      transport,
+      transport instanceof StdioClientTransport && options?.legacyFallbackTransport
+        ? { ...options, legacyFallbackTransport: undefined }
+        : options,
+    );
     if (grant?.revoked) throw new Error(STDIO_PERMISSION_REVOKED);
   } catch (error) {
     if (grant?.started) closeIsolatedClient(grant.name, client, transport);
@@ -2616,16 +2671,16 @@ export const collectPassthroughHeaders = (
 
   const passthroughHeaders: Record<string, string> = {};
 
-  for (const headerName of passthroughHeaderNames) {
-    const normalizedHeaderName = headerName.trim();
-    if (!isSafePassthroughHeader(normalizedHeaderName)) {
+  for (const entry of passthroughHeaderNames) {
+    if (!isSafePassthroughHeader(entry)) {
       continue;
     }
+    const { source, target } = parsePassthroughHeader(entry);
 
-    const headerValue = headerValueToString(getHeaderValue(requestHeaders, normalizedHeaderName));
+    const headerValue = headerValueToString(getHeaderValue(requestHeaders, source));
 
     if (headerValue !== undefined) {
-      passthroughHeaders[normalizedHeaderName] = headerValue;
+      passthroughHeaders[target] = headerValue;
     }
   }
 
@@ -2800,6 +2855,7 @@ export const createTransportFromConfig = async (
         undefined,
         undefined,
         conf.id,
+        getSensitivePassthroughTargetHeaders(conf.passthroughHeaders),
       ),
       conf.passthroughHeaders,
     );
@@ -2853,6 +2909,7 @@ export const createTransportFromConfig = async (
         undefined,
         undefined,
         conf.id,
+        getSensitivePassthroughTargetHeaders(conf.passthroughHeaders),
       ),
       conf.passthroughHeaders,
     );
@@ -2972,12 +3029,16 @@ export const createTransportFromConfig = async (
           grant.release?.();
           await close.call(stdio);
         };
-        stdio.start = async () => {
+        const checkLaunch = async () => {
           const owner = await getUserDao().findByUsername(grant.owner);
           if (canStartStdio && !canStartStdio()) throw new QueuedConnectCancelledError();
           if (grant.revoked || !hasStdioOwnerPermission(owner)) {
             throw new Error(STDIO_PERMISSION_REVOKED);
           }
+        };
+        stdioLaunchChecks.set(stdio, checkLaunch);
+        stdio.start = async () => {
+          await checkLaunch();
           const onclose = stdio.onclose;
           stdio.onclose = () => {
             grant.release?.();
@@ -2988,8 +3049,12 @@ export const createTransportFromConfig = async (
         };
       } else if (canStartStdio) {
         const start = stdio.start.bind(stdio);
-        stdio.start = async () => {
+        const checkLaunch = () => {
           if (!canStartStdio()) throw new QueuedConnectCancelledError();
+        };
+        stdioLaunchChecks.set(stdio, checkLaunch);
+        stdio.start = async () => {
+          checkLaunch();
           await start();
         };
       }
@@ -3161,11 +3226,13 @@ const callToolWithReconnectInner = async (
                     normalizeToolNameForServer(serverInfo.name, tool.name) === toolParams.name,
                 )
               : undefined;
-          const result = await currentClient.callTool(
-            toolParams,
-            toolDefinition
-              ? { ...callOptions, toolDefinition: toolDefinition as McpTool }
-              : callOptions,
+          const result = await callWithTasks(currentClient, serverInfo.name, toolParams.name, () =>
+            currentClient.callTool(
+              toolParams,
+              toolDefinition
+                ? { ...callOptions, toolDefinition: toolDefinition as McpTool }
+                : callOptions,
+            ),
           );
           checkAuthError(result);
           return result;
@@ -4247,7 +4314,7 @@ const initializeClientsForPass = async (
             }
 
             if (capabilities?.resources) {
-              void refreshServerResourceTemplatesCache(
+              const templateDiscovery = refreshServerResourceTemplatesCache(
                 liveServerInfo,
                 client,
                 initRequestOptions || requestOptions,
@@ -4262,8 +4329,14 @@ const initializeClientsForPass = async (
                   discoveredResources = resources.resources;
                   succeededCapabilities += 1;
                 })
-                .catch((error) => {
+                .catch(async (error) => {
                   if (isDeterministicCapabilityDiscoveryError(error)) {
+                    // A template-only upstream may not implement resources/list.
+                    if ((await templateDiscovery)?.length) {
+                      succeededCapabilities += 1;
+                      discoveredResources = [];
+                      return;
+                    }
                     logger.warn(
                       'Failed to list resources for server with non-retryable protocol error',
                       {
@@ -4527,7 +4600,7 @@ export const getServersInfo = async (
   limit?: number,
   user?: any,
   serverNames?: ReadonlySet<string>,
-  options?: { preferIdleCatalog: boolean },
+  options?: { preferIdleCatalog: boolean; includeResourceTemplateCount?: boolean },
 ): Promise<Omit<ServerInfo, 'client' | 'transport'>[]> => {
   const dataService = getDataService();
   const isNonAdminUser = Boolean(user && !user.isAdmin);
@@ -4657,6 +4730,38 @@ export const getServersInfo = async (
         : presentOnce(info),
     ),
   );
+  // Project only the viewer's global-route count. Listing cards must never wake
+  // upstreams or expose the unfiltered template cache (including in allServers).
+  const templateCounts = new Map<string, number>();
+  if (options?.includeResourceTemplateCount) {
+    const policy = await getContentPolicy('');
+    const { filteredServerInfos } = await getFilteredServerInfosForGroup(undefined);
+    const visible = new Set(filteredServerInfos.map((info) => info.name));
+    const configs = new Map(allServers.map((server) => [server.name, server]));
+    await Promise.all(
+      presentedInfos.map(async ({ name, status, resourceTemplates, client }) => {
+        const config = configs.get(name);
+        if (
+          !config ||
+          config.enabled === false ||
+          status !== 'connected' ||
+          !resourceTemplates ||
+          !visible.has(name) ||
+          (client && isHubSelfConnection(client)) ||
+          !(await policy.authorize('resource.discover', { serverName: name }, true))
+        ) {
+          return;
+        }
+        const templates = await filterVisibleResourceTemplates(
+          name,
+          resourceTemplates,
+          config.resources,
+          policy,
+        );
+        templateCounts.set(name, templates.length);
+      }),
+    );
+  }
   const infos = presentedInfos
     .filter((info) => requestedServerNames.has(info.name)) // Only include requested servers
     .map(
@@ -4725,8 +4830,14 @@ export const getServersInfo = async (
           ),
         );
 
+        const promptRuntimeNames = prompts.map((prompt) => prompt.name);
         const promptsWithEnabled = prompts.map((prompt) => {
-          const promptConfig = serverConfig?.prompts?.[prompt.name];
+          const promptConfig = findToolConfig(
+            serverConfig?.prompts,
+            name,
+            prompt.name,
+            promptRuntimeNames,
+          );
           return {
             ...prompt,
             description: resolveDescriptionOverride(prompt.description, promptConfig),
@@ -4781,6 +4892,7 @@ export const getServersInfo = async (
             : {}),
           prompts: promptsWithEnabled,
           resources: resourcesWithEnabled,
+          ...(templateCounts.has(name) ? { resourceTemplateCount: templateCounts.get(name) } : {}),
           createTime,
           enabled,
           ...(isRequestScopedTarget(runtimeConfig) || isRequestScopedTarget(serverConfig)
@@ -5973,9 +6085,11 @@ const { handleGetPromptRequestImpl, handleListPromptsRequestImpl } = createPromp
   filterPromptsByGroup: (...args) => filterPromptsByGroup(...args),
   classifyUnavailableReason,
   beginOnDemandToolCall,
+  ensureServerReady,
 });
 
 const {
+  filterVisibleResourceTemplates,
   handleListResourcesRequestImpl,
   handleListResourceTemplatesRequestImpl,
   handleReadResourceRequestImpl,
@@ -6244,7 +6358,7 @@ const createPrincipalRuntime = async (
       }
       if (!info.requestScoped && capabilities?.resources) {
         // The raw client: the protected one holds the replica credential lock while listing.
-        void refreshServerResourceTemplatesCache(
+        const templateDiscovery = refreshServerResourceTemplatesCache(
           () => info,
           client,
           resolvedConfig.options,
@@ -6263,7 +6377,11 @@ const createPrincipalRuntime = async (
                 error: summarizeErrorForLogging(error),
               },
             );
-            personalSecondaryFailure ??= error;
+            if ((await templateDiscovery)?.length) {
+              succeededPersonalCapabilities += 1;
+            } else {
+              personalSecondaryFailure ??= error;
+            }
           } else {
             throw error;
           }
@@ -6476,7 +6594,15 @@ const withModernLists =
               );
               // Tool calls on this route run on the disposable client too.
               enableToolCallElicitation(client);
-              discoveryInfo = { ...info, client, transport, tools: [], prompts: [], resources: [] };
+              discoveryInfo = {
+                ...info,
+                client,
+                transport,
+                tools: [],
+                prompts: [],
+                resources: [],
+                resourceTemplates: undefined,
+              };
               if (hasPersonalAuthentication(serverConfig)) {
                 discoveryInfo.client = protectPersonalClient(client, discoveryInfo, serverConfig);
               }
@@ -6485,7 +6611,8 @@ const withModernLists =
               scoped.set(info.name, discoveryInfo);
               await connectClientWithDiagnostics(client, transport, info.options || {});
             }
-            await refreshModernServerLists(discoveryInfo, fields);
+            // Template reads revalidate templates separately and do not need resources/list.
+            if (!extra?.dashboardTemplates) await refreshModernServerLists(discoveryInfo, fields);
           } catch (error) {
             const keepCached =
               Boolean(options?.keepCachedOnRefreshFailure) && !isDisposableClient;
@@ -6540,7 +6667,7 @@ const withPrincipalServers =
     if (operation === 'prompt' && !extra?.server) {
       const builtin = await getBuiltinPromptDao().findByName(request.params?.name);
       if (await isPublishedBuiltin(builtin, getMcpRequestGroup(extra), extra?.server)) return handler(request, extra);
-    } else if (operation === 'resource') {
+    } else if (operation === 'resource' && !extra?.dashboardTemplates) {
       const builtin = await getBuiltinResourceDao().findByUri(request.params?.uri);
       if (await isPublishedBuiltin(builtin, getMcpRequestGroup(extra), extra?.server)) return handler(request, extra);
     }
@@ -6647,6 +6774,9 @@ const withPrincipalServers =
           routeFailures[0];
       }
       if (failure) {
+        if (extra?.dashboardTemplates) {
+          return operation === 'list' ? { resourceTemplates: [] } : null;
+        }
         if (operation === 'resource')
           return {
             contents: [
@@ -7215,12 +7345,12 @@ const withContentPolicy =
   async (request, extra) => {
     const group = getMcpRequestGroup(extra);
     const policy = await getContentPolicy(group);
-    if (!policy.active) return handler(request, extra);
+    if (!policy.active && !extra?.dashboardTemplates) return handler(request, extra);
 
     const builtin =
       action === 'prompt.get' && !extra?.server
         ? await getBuiltinPromptDao().findByName(request.params?.name)
-        : action === 'resource.read'
+        : action === 'resource.read' && !extra?.dashboardTemplates
           ? await getBuiltinResourceDao().findByUri(request.params?.uri)
           : undefined;
     if (builtin && (await isPublishedBuiltin(builtin, group, extra?.server))) {
@@ -7269,12 +7399,24 @@ const withContentPolicy =
           : action === 'resource.read'
             ? request.params?.uri
             : undefined;
+      if (
+        extra?.dashboardTemplates &&
+        action === 'resource.read' &&
+        (!(await policy.authorize('resource.discover', { serverName: info.name }, true)) ||
+          !(await policy.authorize('resource.discover', {
+            serverName: info.name,
+            name: extra.uriTemplate,
+          })))
+      ) {
+        continue;
+      }
       if (await policy.authorize(action, { serverName: info.name, name }, name === undefined)) {
         eligible.push(info);
       }
     }
     // Reject before personal credentials, passthrough clients or discovery can be acquired.
     const result = await withRequestServers(eligible, () => handler(request, extra));
+    if (extra?.dashboardTemplates) return result;
     // Authorization can change before upstream content expires, even on stateful transports.
     return { ...result, ttlMs: 0, cacheScope: 'private' };
   };
@@ -7292,7 +7434,10 @@ const listResourcesWithPrincipal = withPrincipalServers(
   'list',
 );
 const listResourceTemplatesWithPrincipal = withPrincipalServers(
-  withCacheHints(handleListResourceTemplatesRequestImpl, false, 'resourceTemplates'),
+  withModernLists(
+    withCacheHints(handleListResourceTemplatesRequestImpl, false, 'resourceTemplates'),
+    [],
+  ),
   'list',
 );
 const readResourceWithPrincipal = withPrincipalServers(
