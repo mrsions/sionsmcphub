@@ -95,14 +95,21 @@ import {
   resolveStdioPath,
 } from './serverConfigEnvironment.js';
 import { getMcpRequestGroup } from '../utils/mcpRequestGroup.js';
-import { upstreamSkills, type UpstreamSkills } from './upstreamSkills.js';
+import { canProxySkills, upstreamSkills, type UpstreamSkills } from './upstreamSkills.js';
+import {
+  groupUpstreamSkills,
+  type GroupUpstreamSkills,
+  type OrdinaryReadScope,
+} from './groupUpstreamSkills.js';
 import { isHostedSkillUri } from './hostedSkillCatalog.js';
+import type { GroupSkillPreview } from '../types/hostedSkill.js';
 import {
   clientAdvertisesSkills,
   registerUpstreamSkillHandlers,
   SKILLS_EXTENSION_ID,
   canServeNativeSkills,
   getGroupSkillsDelivery,
+  listGroupSkillSources,
   readHostedSkillResource,
   registerSkillHandlers,
 } from './mcpSkills.js';
@@ -668,6 +675,7 @@ type McpServerDescriptor = {
   appendGroupSuffix?: boolean;
   skillsDelivery?: SkillsDeliveryMode;
   upstreamSkills?: UpstreamSkills;
+  groupSkills?: GroupUpstreamSkills;
   resourcesSubscribe?: boolean;
   routeServers: FilteredGroupServersResult;
 };
@@ -706,6 +714,65 @@ const getGroupInstructions = async (group?: string): Promise<string | undefined>
 const routeTargetExists = async (target: string): Promise<boolean> =>
   Boolean((await findRouteGroup(target)) || (await getServerDao().findById(target)));
 
+const canProxyUpstreamSkills = (): boolean =>
+  RequestContextService.getInstance().getRequestContext()?.stateless === true &&
+  clientAdvertisesSkills();
+
+/**
+ * The Skills of a group's member servers, for groups that deliver Skills natively,
+ * and the members that could serve Skills but are not connected.
+ */
+const resolveGroupUpstreamSkills = async (
+  group: string,
+): Promise<{ source?: GroupUpstreamSkills; offline: string[] }> => {
+  // Read the mode from the group being served: getGroupSkillsDelivery falls back to
+  // native for a non-public group reached without a user, as with a system key.
+  const route = await findRouteGroup(group);
+  if (!route || route.skillsDelivery === 'off' || route.skillsDelivery === 'tools')
+    return { offline: [] };
+  return withReplicaServerScope(async () => {
+    const { filteredServerInfos, serverConfigsByName } = await getFilteredServerInfosForGroup(group);
+    const infos = new Map(filteredServerInfos.map((info) => [info.name, info]));
+    // A server without a selected Skill has nothing to add, so it is not asked.
+    const configs = Array.from(serverConfigsByName.values()).filter(
+      ({ skills }) => skills?.length !== 0,
+    );
+    const members = await Promise.all(
+      configs.map(async ({ name, resources, skills }) => {
+        const info = infos.get(name);
+        // A self-connection would send the request back into this group.
+        if (!info?.client || isHubSelfConnection(info.client)) return;
+        const source = await upstreamSkills(info, SKILLS_EXTENSION_ID, {
+          route: group,
+          resources,
+          skills,
+        });
+        return source && { name, source };
+      }),
+    );
+    const available = members.filter((member) => member !== undefined);
+    return {
+      source: available.length ? groupUpstreamSkills(available) : undefined,
+      offline: configs
+        .map(({ name }) => name)
+        .filter((name) => {
+          const info = infos.get(name);
+          return canProxySkills(info?.config) && info?.status !== 'connected';
+        }),
+    };
+  });
+};
+
+const getGroupUpstreamSkills = async (group: string): Promise<GroupUpstreamSkills | undefined> =>
+  canProxyUpstreamSkills() ? (await resolveGroupUpstreamSkills(group)).source : undefined;
+
+/** What the group's MCP endpoint serves to the current user, for display. */
+export const previewGroupSkills = async (group: string): Promise<GroupSkillPreview> => {
+  const { source, offline } = await resolveGroupUpstreamSkills(group);
+  const { skills, failed } = await listGroupSkillSources(group, source);
+  return { skills, unavailableServers: [...offline, ...failed] };
+};
+
 const getMcpServerDescriptor = async (group?: string): Promise<McpServerDescriptor> => {
   const [groupInstructions, skillsDelivery] = await Promise.all([
     getGroupInstructions(group),
@@ -730,6 +797,7 @@ const getMcpServerDescriptor = async (group?: string): Promise<McpServerDescript
   const routeServers = await getFilteredServerInfosForGroup(group);
   const { filteredServerInfos } = routeServers;
   const resourcesSubscribe = hasResourceSubscriptionSupport(filteredServerInfos);
+  const groupSkills = await getGroupUpstreamSkills(group);
   if (filteredServerInfos.length === 1) {
     const [serverInfo] = filteredServerInfos;
     // A group with one visible server is still a group, even if its name matches.
@@ -737,10 +805,10 @@ const getMcpServerDescriptor = async (group?: string): Promise<McpServerDescript
       serverInfo.config?.type === 'streamable-http' &&
       serverInfo.config.proxySkills !== false &&
       group === serverInfo.name &&
-      RequestContextService.getInstance().getRequestContext()?.stateless &&
-      clientAdvertisesSkills() &&
+      canProxyUpstreamSkills() &&
       !(await findRouteGroup(group));
     return {
+      groupSkills,
       routeServers,
       upstreamSkills: proxy
         ? await withReplicaServerScope(async () => {
@@ -773,6 +841,7 @@ const getMcpServerDescriptor = async (group?: string): Promise<McpServerDescript
     instructions: joinInstructions(groupInstructions, unknownTarget),
     appendGroupSuffix: true,
     skillsDelivery,
+    groupSkills,
     resourcesSubscribe,
   };
 };
@@ -2577,6 +2646,15 @@ export type ToolCallAuthorizationOutcome = 'unauthorized' | 'insufficient_scope'
 const hasExplicitInsufficientScopeSignal = (message: string): boolean =>
   /insufficient[_ -]?scope/i.test(message);
 
+const isHttpUnauthorizedError = (error: unknown): boolean => {
+  if (getHttpErrorStatusCode(error) === 401) return true;
+  const message =
+    typeof (error as { message?: unknown })?.message === 'string'
+      ? (error as { message: string }).message
+      : '';
+  return /Error POSTing to endpoint \(HTTP 401/.test(message);
+};
+
 export const classifyToolCallAuthorization = (error: unknown): ToolCallAuthorizationOutcome => {
   // An expired access token with no refresh token (or a rejected refresh
   // grant) means the stored credentials are no longer accepted. These errors
@@ -2586,7 +2664,7 @@ export const classifyToolCallAuthorization = (error: unknown): ToolCallAuthoriza
   if (isOAuthReauthorizationError(error)) return 'unauthorized';
 
   const statusCode = getHttpErrorStatusCode(error);
-  if (statusCode === 401) return 'unauthorized';
+  if (isHttpUnauthorizedError(error)) return 'unauthorized';
 
   const message =
     typeof (error as { message?: unknown })?.message === 'string'
@@ -2597,7 +2675,6 @@ export const classifyToolCallAuthorization = (error: unknown): ToolCallAuthoriza
     // requesting more scopes would not help; require the RFC 6750 signal.
     return hasExplicitInsufficientScopeSignal(message) ? 'insufficient_scope' : 'unknown';
   }
-  if (/Error POSTing to endpoint \(HTTP 401/.test(message)) return 'unauthorized';
   return 'unknown';
 };
 
@@ -2655,6 +2732,18 @@ export const applyToolCallAuthorizationEvidence = (
 
   if (serverInfo.oauth?.authorizationState === nextState) return;
   serverInfo.oauth = { ...serverInfo.oauth, authorizationState: nextState };
+};
+
+// A later success is protected evidence only for the exact tool that returned 401.
+const unauthorizedToolNames = new WeakMap<ServerInfo, Set<string>>();
+
+const hadPriorUnauthorized = (serverInfo: ServerInfo, toolName: string): boolean =>
+  unauthorizedToolNames.get(serverInfo)?.has(toolName) === true;
+
+const rememberUnauthorizedTool = (serverInfo: ServerInfo, toolName: string): void => {
+  const toolNames = unauthorizedToolNames.get(serverInfo) ?? new Set<string>();
+  toolNames.add(toolName);
+  unauthorizedToolNames.set(serverInfo, toolNames);
 };
 
 export const collectPassthroughHeaders = (
@@ -3210,6 +3299,10 @@ const callToolWithReconnectInner = async (
     }
   }
 
+  // Capture this before the call so a retry within the same request does not
+  // become "later success" evidence unless it used a reconnected client.
+  const protectedByPriorUnauthorized = hadPriorUnauthorized(serverInfo, toolParams.name);
+
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
       const currentClient = client;
@@ -3241,14 +3334,9 @@ const callToolWithReconnectInner = async (
       );
       if (result.isError) {
         await refreshCapabilitiesAfterFailedCall(serverInfo);
-      } else if (reconnectedAfterUnauthorized) {
-        // The same call was rejected with 401 and now succeeded on the
-        // reconnected transport: the retry itself is evidence that the
-        // operation requires the current credentials, so the badge may return
-        // to authorized through this real caller (#1801). A success that did
-        // not follow a completed reconnect (the original client handled the
-        // retry after a failed reconnect) proves nothing about the fresh
-        // credentials, so the badge stays unchanged (#1812).
+      } else if (reconnectedAfterUnauthorized || protectedByPriorUnauthorized) {
+        // A successful retry on a fresh client, or a later call to the exact
+        // tool that previously returned 401, proves protected access (#2081).
         applyToolCallAuthorizationEvidence(serverInfo, { outcome: 'success', protected: true });
       }
       return result;
@@ -3256,6 +3344,9 @@ const callToolWithReconnectInner = async (
       await refreshCapabilitiesAfterFailedCall(serverInfo);
       if (classifyToolCallAuthorization(error) === 'unauthorized') {
         sawUnauthorizedAttempt = true;
+        if (isHttpUnauthorizedError(error)) {
+          rememberUnauthorizedTool(serverInfo, toolParams.name);
+        }
       }
       if (isElicitationClientClosed(client)) {
         closeIsolatedClient(serverInfo.name, client, transport);
@@ -7862,6 +7953,7 @@ type CreateMcpServerOptions = {
   appendGroupSuffix?: boolean;
   skillsDelivery?: SkillsDeliveryMode;
   upstreamSkills?: UpstreamSkills;
+  groupSkills?: GroupUpstreamSkills;
   resourcesSubscribe?: boolean;
 };
 
@@ -7920,25 +8012,50 @@ export const createMcpServer = (
     void resourceSubscriptions.unsubscribeSession(getDownstreamSessionId(server));
     previousOnClose?.();
   };
-  const source = normalizedOptions.upstreamSkills;
+  const { upstreamSkills: source, groupSkills } = normalizedOptions;
+  const readWithUpstreamSkills =
+    (
+      read: (
+        uri: string,
+        readOrdinary: (scope?: OrdinaryReadScope) => Promise<any>,
+      ) => Promise<any>,
+    ): McpHandler =>
+    async (request, extra) => {
+      const { uri } = request.params;
+      const readOrdinary = (scope?: OrdinaryReadScope) => {
+        const readResource = () => handleReadResourceRequest(request, extra);
+        if (!scope || (!scope.excluded.size && !scope.preferred)) return readResource();
+        const { excluded, preferred } = scope;
+        const allowed = getRequestServers(serverInfos).filter(({ name }) => !excluded.has(name));
+        // The first server that lists the resource answers.
+        return withRequestServers(
+          [
+            ...allowed.filter(({ name }) => name === preferred),
+            ...allowed.filter(({ name }) => name !== preferred),
+          ],
+          readResource,
+        );
+      };
+      const builtin = await getBuiltinResourceDao().findByUri(uri);
+      if (builtin && (await isPublishedBuiltin(builtin, getMcpRequestGroup(extra))))
+        return readOrdinary();
+      return read(uri, readOrdinary);
+    };
   if (source) {
     registerUpstreamSkillHandlers(server, source);
     server.setRequestHandler(
       'resources/read',
-      async (request, extra) => {
-        const { uri } = request.params;
-        const builtin = await getBuiltinResourceDao().findByUri(uri);
-        if (builtin && (await isPublishedBuiltin(builtin, getMcpRequestGroup(extra))))
-          return handleReadResourceRequest(request, extra);
-        return (await source.read(uri)) ?? handleReadResourceRequest(request, extra);
-      },
+      readWithUpstreamSkills(async (uri, readOrdinary) => (await source.read(uri)) ?? readOrdinary()),
     );
-  } else if (canServeNativeSkills(normalizedOptions.skillsDelivery)) {
-    registerSkillHandlers(server);
+  } else if (groupSkills || canServeNativeSkills(normalizedOptions.skillsDelivery)) {
+    registerSkillHandlers(server, groupSkills);
+    const readOther = groupSkills
+      ? readWithUpstreamSkills(groupSkills.read)
+      : handleReadResourceRequest;
     server.setRequestHandler('resources/read', (request, extra) =>
       isHostedSkillUri(request.params.uri)
-        ? readHostedSkillResource(request.params.uri)
-        : handleReadResourceRequest(request, extra),
+        ? readHostedSkillResource(request.params.uri, groupSkills)
+        : readOther(request, extra),
     );
   } else {
     server.setRequestHandler('resources/read', handleReadResourceRequest);
