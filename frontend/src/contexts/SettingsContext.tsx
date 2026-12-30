@@ -89,6 +89,7 @@ const getDefaultBetterAuthConfig = (): BetterAuthConfig => ({
       enabled: false,
       providerId: 'oidc',
       discoveryUrl: '',
+      emailClaim: 'email',
       logoutRedirectUrl: '',
       scopes: [...DEFAULT_OIDC_SCOPES],
       pkce: true,
@@ -133,6 +134,7 @@ const normalizeBetterAuthConfig = (config?: Partial<BetterAuthConfig>): BetterAu
         providerId:
           config?.providers?.oidc?.providerId?.trim() || defaults.providers.oidc.providerId,
         discoveryUrl: config?.providers?.oidc?.discoveryUrl?.trim() || '',
+        emailClaim: config?.providers?.oidc?.emailClaim?.trim() || 'email',
         logoutRedirectUrl:
           normalizeOidcLogoutRedirectUrl(config?.providers?.oidc?.logoutRedirectUrl) ?? '',
         scopes: normalizeStringArray(config?.providers?.oidc?.scopes, DEFAULT_OIDC_SCOPES),
@@ -221,6 +223,7 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
 
   const [routingConfig, setRoutingConfig] = useState<RoutingConfig>({
     enableGlobalRoute: true,
+    globalRouteInstructions: '',
     enableGroupNameRoute: true,
     groupServerNameConflict: 'deny',
     enableBearerAuth: true,
@@ -380,6 +383,7 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
         const routing = data.data.systemConfig.routing;
         setRoutingConfig({
           enableGlobalRoute: routing.enableGlobalRoute ?? true,
+          globalRouteInstructions: routing.globalRouteInstructions || '',
           enableGroupNameRoute: routing.enableGroupNameRoute ?? true,
           groupServerNameConflict:
             routing.groupServerNameConflict === 'prefer-group' ? 'prefer-group' : 'deny',

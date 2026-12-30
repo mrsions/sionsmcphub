@@ -230,6 +230,7 @@ export interface BetterAuthProviderToggle {
 export interface BetterAuthOidcProviderConfig extends BetterAuthProviderToggle {
   providerId?: string; // Provider identifier used by Better Auth generic OAuth plugin
   discoveryUrl?: string; // OIDC discovery URL for a local issuer
+  emailClaim?: string; // Top-level ID token claim for the OIDC email
   logoutRedirectUrl?: string; // Public URL registered with the issuer for post-logout redirection
   scopes?: string[]; // Requested scopes for login
   pkce?: boolean; // Enable/disable PKCE for the provider
@@ -354,6 +355,7 @@ export interface SystemConfig {
   routing?: {
     events?: import('./mcpEvents.js').McpEventsSettings;
     enableGlobalRoute?: boolean; // Controls whether the /sse endpoint without group is enabled
+    globalRouteInstructions?: string; // Optional MCP initialize instructions for unified routes (/mcp, /sse, $smart)
     groupServerNameConflict?: 'deny' | 'prefer-group';
     enableGroupNameRoute?: boolean; // Controls whether group routing by name is allowed
     enableBearerAuth?: boolean; // Controls whether MCP endpoints require bearer authentication

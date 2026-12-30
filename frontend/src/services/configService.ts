@@ -42,6 +42,7 @@ export interface SystemConfig {
   toolPolicies?: import('../../../src/types/toolPolicy.js').ToolPolicyRule[];
   routing?: {
     enableGlobalRoute?: boolean;
+    globalRouteInstructions?: string;
     groupServerNameConflict?: 'deny' | 'prefer-group';
     enableGroupNameRoute?: boolean;
     enableBearerAuth?: boolean;
@@ -103,6 +104,7 @@ export interface SystemConfig {
           enabled?: boolean;
           providerId?: string;
           discoveryUrl?: string;
+          emailClaim?: string;
           logoutRedirectUrl?: string;
           scopes?: string[];
           pkce?: boolean;
@@ -131,6 +133,7 @@ interface BetterAuthConfig {
       enabled?: boolean;
       providerId?: string;
       discoveryUrl?: string;
+      emailClaim?: string;
       scopes?: string[];
       pkce?: boolean;
       prompt?: string;
