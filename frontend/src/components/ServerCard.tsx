@@ -20,7 +20,9 @@ import {
   Edit3,
   Trash2,
   DownloadCloud,
+  LogIn,
   LogOut,
+  ScrollText,
   Package,
   Radio,
   type LucideIcon,
@@ -181,6 +183,9 @@ const ServerCard = ({
   const { exportMCPSettings } = useSettingsActions();
   const { auth } = useAuth();
   const canBrowseTemplates = useCanPerform('resource.list');
+  // The same check the sidebar and the logs API make.
+  const canViewLogs = useCanPerform('diagnostics.read');
+  const logsPath = `/logs?server=${encodeURIComponent(server.name)}`;
   // Wait for the real name separator and user, or the baseline can store wrong names.
   const { newTools, acknowledge: acknowledgeNewTools } = useNewTools(
     server,
@@ -248,6 +253,13 @@ const ServerCard = ({
     server.config?.command === 'npx' || server.config?.command === 'uvx';
   const packageVersion = supportsReinstall ? server.packageVersion : undefined;
   const displayedVersion = packageVersion || server.version;
+  const showOptionalAuthorize =
+    enabled &&
+    server.status === 'connected' &&
+    server.config?.oauth?.identityMode !== 'personal' &&
+    server.config?.oauth?.enabled !== false &&
+    server.oauth?.authorizationState === 'unknown' &&
+    !server.oauth.connected;
   const supportsOAuthDisconnect = Boolean(server.config?.oauth?.identityMode !== 'personal' && server.oauth?.connected && onOAuthDisconnect);
 
   const handleToggle = async (nextEnabled: boolean) => {
@@ -742,6 +754,15 @@ const ServerCard = ({
                                 <Copy size={12} />
                               )}
                             </button>
+                            {canViewLogs && (
+                              <Link
+                                to={logsPath}
+                                className="inline-flex items-center gap-1 text-[12px] hover:underline"
+                                style={{ color: 'var(--hub-ink-2)' }}
+                              >
+                                <ScrollText size={12} aria-hidden="true" /> {t('server.viewLogs')}
+                              </Link>
+                            )}
                           </div>
                           <button
                             onClick={() => setShowErrorPopover(false)}
@@ -839,7 +860,7 @@ const ServerCard = ({
           </div>
 
           {/* Status */}
-          <div className={`hub-server-card-status-cell min-w-0${enabled && server.recovery && server.status !== 'connected' ? ' hub-server-card-recovering' : ''}${server.oauth?.authorizationState ? ' hub-server-card-status-with-auth' : ''}`}>
+          <div className={`hub-server-card-status-cell min-w-0${enabled && server.recovery && server.status !== 'connected' ? ' hub-server-card-recovering' : ''}`}>
             {!server.requestScoped &&
             server.config?.oauth?.enabled !== false &&
             server.config?.oauth?.identityMode === 'personal' ? (
@@ -852,7 +873,6 @@ const ServerCard = ({
                 requestScoped={server.requestScoped}
                 onAuthClick={handleOAuth}
                 authorizationState={server.oauth?.authorizationState}
-                hasStoredCredentials={server.oauth?.connected === true}
                 className="hub-server-card-status"
               />
             )}
@@ -997,7 +1017,7 @@ const ServerCard = ({
 
           {/* Menu */}
           <div className="relative" ref={menuRef}>
-            {canManage && (
+            {(canManage || canViewLogs) && (
               <button
                 className="hub-icon-btn"
                 onClick={(e) => {
@@ -1014,103 +1034,130 @@ const ServerCard = ({
                 )}
               </button>
             )}
-            {canManage && showMenu && (
+            {(canManage || canViewLogs) && showMenu && (
               <div
                 className="absolute right-0 top-full mt-1 z-20 hub-card"
                 style={{ minWidth: 160, padding: 4 }}
                 onClick={(e) => e.stopPropagation()}
               >
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setShowMenu(false);
-                    onEdit(server);
-                  }}
-                  className="flex items-center gap-2 w-full px-2.5 py-1.5 text-[13px] rounded-md hover:bg-[var(--hub-surface-hover)] text-left"
-                  style={{ color: 'var(--hub-ink)' }}
-                >
-                  <Edit3 size={13} /> {t('server.edit')}
-                </button>
-                {onDuplicate && (
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setShowMenu(false);
-                      if (isDuplicating) return;
-                      onDuplicate(server);
-                    }}
-                    disabled={isDuplicating}
-                    aria-busy={isDuplicating}
-                    className="flex items-center gap-2 w-full px-2.5 py-1.5 text-[13px] rounded-md hover:bg-[var(--hub-surface-hover)] text-left disabled:opacity-50 disabled:cursor-not-allowed"
+                {canViewLogs && (
+                  <Link
+                    to={logsPath}
+                    className="flex items-center gap-2 w-full px-2.5 py-1.5 text-[13px] rounded-md hover:bg-[var(--hub-surface-hover)] text-left"
                     style={{ color: 'var(--hub-ink)' }}
                   >
-                    {isDuplicating ? (
-                      <RefreshCw size={13} className="animate-spin" />
-                    ) : (
-                      <CopyPlus size={13} />
-                    )}{' '}
-                    {t('server.duplicate')}
-                  </button>
+                    <ScrollText size={13} /> {t('server.viewLogs')}
+                  </Link>
                 )}
-                <button
-                  onClick={handleCopyConfig}
-                  className="flex items-center gap-2 w-full px-2.5 py-1.5 text-[13px] rounded-md hover:bg-[var(--hub-surface-hover)] text-left"
-                  style={{ color: 'var(--hub-ink)' }}
-                >
-                  <Copy size={13} /> {t('server.copy')}
-                </button>
-                {onReload && (
-                  <button
-                    onClick={handleReload}
-                    disabled={isReloading || isToggling || !enabled}
-                    className="flex items-center gap-2 w-full px-2.5 py-1.5 text-[13px] rounded-md hover:bg-[var(--hub-surface-hover)] text-left disabled:opacity-50 disabled:cursor-not-allowed"
-                    style={{ color: 'var(--hub-ink)' }}
-                  >
-                    <RefreshCw size={13} /> {t('server.reload')}
-                  </button>
+                {canManage && (
+                  <>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowMenu(false);
+                        onEdit(server);
+                      }}
+                      className="flex items-center gap-2 w-full px-2.5 py-1.5 text-[13px] rounded-md hover:bg-[var(--hub-surface-hover)] text-left"
+                      style={{ color: 'var(--hub-ink)' }}
+                    >
+                      <Edit3 size={13} /> {t('server.edit')}
+                    </button>
+                    {onDuplicate && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setShowMenu(false);
+                          if (isDuplicating) return;
+                          onDuplicate(server);
+                        }}
+                        disabled={isDuplicating}
+                        aria-busy={isDuplicating}
+                        className="flex items-center gap-2 w-full px-2.5 py-1.5 text-[13px] rounded-md hover:bg-[var(--hub-surface-hover)] text-left disabled:opacity-50 disabled:cursor-not-allowed"
+                        style={{ color: 'var(--hub-ink)' }}
+                      >
+                        {isDuplicating ? (
+                          <RefreshCw size={13} className="animate-spin" />
+                        ) : (
+                          <CopyPlus size={13} />
+                        )}{' '}
+                        {t('server.duplicate')}
+                      </button>
+                    )}
+                    <button
+                      onClick={handleCopyConfig}
+                      className="flex items-center gap-2 w-full px-2.5 py-1.5 text-[13px] rounded-md hover:bg-[var(--hub-surface-hover)] text-left"
+                      style={{ color: 'var(--hub-ink)' }}
+                    >
+                      <Copy size={13} /> {t('server.copy')}
+                    </button>
+                    {onReload && (
+                      <button
+                        onClick={handleReload}
+                        disabled={isReloading || isToggling || !enabled}
+                        className="flex items-center gap-2 w-full px-2.5 py-1.5 text-[13px] rounded-md hover:bg-[var(--hub-surface-hover)] text-left disabled:opacity-50 disabled:cursor-not-allowed"
+                        style={{ color: 'var(--hub-ink)' }}
+                      >
+                        <RefreshCw size={13} /> {t('server.reload')}
+                      </button>
+                    )}
+                    {onReinstall && supportsReinstall && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setShowMenu(false);
+                          if (!canManage || isReinstalling || !enabled) return;
+                          setShowReinstallDialog(true);
+                        }}
+                        disabled={isReinstalling || isToggling || !enabled}
+                        className="flex items-center gap-2 w-full px-2.5 py-1.5 text-[13px] rounded-md hover:bg-[var(--hub-surface-hover)] text-left disabled:opacity-50 disabled:cursor-not-allowed"
+                        style={{ color: 'var(--hub-ink)' }}
+                      >
+                        <DownloadCloud size={13} /> {t('server.reinstall')}
+                      </button>
+                    )}
+                    {showOptionalAuthorize && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          setShowMenu(false);
+                          void handleOAuth(e);
+                        }}
+                        disabled={isAuthorizingOAuth}
+                        className="flex items-center gap-2 w-full px-2.5 py-1.5 text-[13px] rounded-md hover:bg-[var(--hub-surface-hover)] text-left disabled:opacity-50 disabled:cursor-not-allowed"
+                        style={{ color: 'var(--hub-ink)' }}
+                      >
+                        <LogIn size={13} /> {t('status.authorize')}
+                      </button>
+                    )}
+                    {supportsOAuthDisconnect && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setShowMenu(false);
+                          if (!canManage || isDisconnectingOAuth) return;
+                          setShowOAuthDisconnectDialog(true);
+                        }}
+                        disabled={isDisconnectingOAuth}
+                        className="flex items-center gap-2 w-full px-2.5 py-1.5 text-[13px] rounded-md hover:bg-[var(--hub-surface-hover)] text-left disabled:opacity-50 disabled:cursor-not-allowed"
+                        style={{ color: 'var(--hub-ink)' }}
+                      >
+                        <LogOut size={13} /> {t('server.disconnectOAuth')}
+                      </button>
+                    )}
+                    <div style={{ height: 1, background: 'var(--hub-line-2)', margin: '4px 0' }} />
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowMenu(false);
+                        setShowDeleteDialog(true);
+                      }}
+                      className="flex items-center gap-2 w-full px-2.5 py-1.5 text-[13px] rounded-md hover:bg-[var(--hub-surface-hover)] text-left"
+                      style={{ color: 'var(--hub-err)' }}
+                    >
+                      <Trash2 size={13} /> {t('server.delete')}
+                    </button>
+                  </>
                 )}
-                {onReinstall && supportsReinstall && (
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setShowMenu(false);
-                      if (!canManage || isReinstalling || !enabled) return;
-                      setShowReinstallDialog(true);
-                    }}
-                    disabled={isReinstalling || isToggling || !enabled}
-                    className="flex items-center gap-2 w-full px-2.5 py-1.5 text-[13px] rounded-md hover:bg-[var(--hub-surface-hover)] text-left disabled:opacity-50 disabled:cursor-not-allowed"
-                    style={{ color: 'var(--hub-ink)' }}
-                  >
-                    <DownloadCloud size={13} /> {t('server.reinstall')}
-                  </button>
-                )}
-                {supportsOAuthDisconnect && (
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setShowMenu(false);
-                      if (!canManage || isDisconnectingOAuth) return;
-                      setShowOAuthDisconnectDialog(true);
-                    }}
-                    disabled={isDisconnectingOAuth}
-                    className="flex items-center gap-2 w-full px-2.5 py-1.5 text-[13px] rounded-md hover:bg-[var(--hub-surface-hover)] text-left disabled:opacity-50 disabled:cursor-not-allowed"
-                    style={{ color: 'var(--hub-ink)' }}
-                  >
-                    <LogOut size={13} /> {t('server.disconnectOAuth')}
-                  </button>
-                )}
-                <div style={{ height: 1, background: 'var(--hub-line-2)', margin: '4px 0' }} />
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setShowMenu(false);
-                    setShowDeleteDialog(true);
-                  }}
-                  className="flex items-center gap-2 w-full px-2.5 py-1.5 text-[13px] rounded-md hover:bg-[var(--hub-surface-hover)] text-left"
-                  style={{ color: 'var(--hub-err)' }}
-                >
-                  <Trash2 size={13} /> {t('server.delete')}
-                </button>
               </div>
             )}
           </div>

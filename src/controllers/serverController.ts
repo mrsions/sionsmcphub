@@ -3085,6 +3085,16 @@ export const updateSystemConfig = async (req: Request, res: Response): Promise<v
       return;
     }
     if (
+      routing?.globalRouteInstructions !== undefined &&
+      typeof routing.globalRouteInstructions !== 'string'
+    ) {
+      res.status(400).json({
+        success: false,
+        message: 'routing.globalRouteInstructions must be a string',
+      });
+      return;
+    }
+    if (
       routing?.allowAuthorizationPassthrough !== undefined &&
       typeof routing.allowAuthorizationPassthrough !== 'boolean'
     ) {
@@ -3134,6 +3144,11 @@ export const updateSystemConfig = async (req: Request, res: Response): Promise<v
         : rawGitMarketplaceProxy;
     if (gitMarketplaceProxy !== undefined && !isSkillImportProxy(gitMarketplaceProxy)) {
       res.status(400).json({ success: false, message: 'Enter a valid HTTP or HTTPS proxy URL' });
+      return;
+    }
+    const oidcEmailClaim: unknown = auth?.betterAuth?.providers?.oidc?.emailClaim;
+    if (oidcEmailClaim !== undefined && typeof oidcEmailClaim !== 'string') {
+      res.status(400).json({ success: false, message: 'OIDC email claim must be a string' });
       return;
     }
     const rawOidcLogoutRedirect: unknown = auth?.betterAuth?.providers?.oidc?.logoutRedirectUrl;
@@ -3205,6 +3220,7 @@ export const updateSystemConfig = async (req: Request, res: Response): Promise<v
     const hasRoutingUpdate =
       routing &&
       (typeof routing.enableGlobalRoute === 'boolean' ||
+        typeof routing.globalRouteInstructions === 'string' ||
         conflictPolicy !== undefined ||
         typeof routing.enableGroupNameRoute === 'boolean' ||
         typeof routing.enableBearerAuth === 'boolean' ||
@@ -3343,6 +3359,7 @@ export const updateSystemConfig = async (req: Request, res: Response): Promise<v
                 typeof auth.betterAuth.providers.oidc.providerId === 'string' ||
                 typeof auth.betterAuth.providers.oidc.discoveryUrl === 'string' ||
                 oidcLogoutRedirect !== undefined ||
+                typeof oidcEmailClaim === 'string' ||
                 Array.isArray(auth.betterAuth.providers.oidc.scopes) ||
                 typeof auth.betterAuth.providers.oidc.pkce === 'boolean' ||
                 typeof auth.betterAuth.providers.oidc.prompt === 'string' ||
@@ -3569,7 +3586,12 @@ export const updateSystemConfig = async (req: Request, res: Response): Promise<v
         systemConfig.routing.enableGlobalRoute = routing.enableGlobalRoute;
       }
 
+      if (typeof routing.globalRouteInstructions === 'string') {
+        systemConfig.routing.globalRouteInstructions = routing.globalRouteInstructions;
+      }
+
       if (conflictPolicy !== undefined) systemConfig.routing.groupServerNameConflict = conflictPolicy;
+
       if (typeof routing.enableGroupNameRoute === 'boolean') {
         systemConfig.routing.enableGroupNameRoute = routing.enableGroupNameRoute;
       }
@@ -4130,6 +4152,9 @@ export const updateSystemConfig = async (req: Request, res: Response): Promise<v
             oidcTarget.logoutRedirectUrl = normalizedOidcLogoutRedirect;
           }
 
+          if (typeof oidcEmailClaim === 'string') {
+            oidcTarget.emailClaim = oidcEmailClaim.trim() || 'email';
+          }
           if (Array.isArray(auth.betterAuth.providers.oidc.scopes)) {
             oidcTarget.scopes = auth.betterAuth.providers.oidc.scopes
               .filter((scope: any): scope is string => typeof scope === 'string')
