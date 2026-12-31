@@ -84,6 +84,8 @@ mcphub servers add fetch \
   --type stdio --command uvx \
   --arg mcp-server-fetch \
   --env USER_AGENT=mcphub
+mcphub servers add petstore \
+  --type openapi --url https://petstore3.swagger.io/api/v3/openapi.json
 
 mcphub servers remove fetch
 mcphub servers toggle fetch --on   # --off
@@ -103,7 +105,7 @@ mcphub groups remove dev
 
 `<group>` accepts either the UUID or the human-readable name; the CLI resolves the name to an id by listing groups first.
 
-With `--json`, `servers remove`, `servers toggle`, `servers reload`, `servers reinstall`, `groups remove`, `groups add-server` and `groups remove-server` print the full API response on success. For example, `mcphub servers reload fetch --json | jq -r '.message'` prints the hub's confirmation. Group commands omit the preliminary group lookup from the output.
+With `--json`, `servers remove`, `servers toggle`, `servers reload`, `servers reinstall`, `groups remove`, `groups add-server`, `groups remove-server`, `keys delete` and `install` into the hub print the full API response on success. `install --to file` prints `{path, servers}`, the file and the names of the servers written to it. For example, `mcphub servers reload fetch --json | jq -r '.message'` prints the hub's confirmation. Group commands omit the preliminary group lookup from the output.
 
 ### `keys`
 
